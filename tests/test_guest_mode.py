@@ -232,7 +232,9 @@ async def test_guest_message_unsupported_sender_spotify(fake_deps):
     msg = _build_guest_message(
         "@TestDownloaderBot https://open.spotify.com/track/12345"
     )
-    await guest.handle_guest_message(msg, deps=fake_deps)
+    mock_sender = AsyncMock()
+    with patch("handlers.guest._get_service_sender", return_value=mock_sender):
+        await guest.handle_guest_message(msg, deps=fake_deps)
 
     msg.answer_guest_query.assert_awaited_once()
     result = msg.answer_guest_query.await_args.kwargs["result"]
@@ -566,7 +568,7 @@ async def test_guest_message_spotify_deeplink_stores_request_and_processes(fake_
     from services.inline.album_links import get_inline_album_request
 
     msg = _build_guest_message(
-        "@TestDownloaderBot https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT"
+        "@TestDownloaderBot https://open.spotify.com/playlist/4cOdK2wGLETKBW3PvgPWqT"
     )
     await guest.handle_guest_message(msg, deps=fake_deps)
 
