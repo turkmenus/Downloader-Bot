@@ -282,7 +282,7 @@ class YouTubeMediaService:
             logging.error("Error fetching YouTube info: %s", exc)
             return None
 
-    def get_youtube_playlist(self, url: str, max_items: int = 20) -> Optional[dict[str, Any]]:
+    def get_youtube_playlist(self, url: str, max_items: int = 500) -> Optional[dict[str, Any]]:
         """Extract flat playlist metadata and entry URLs from a YouTube / YouTube Music playlist."""
         try:
             parsed = urlparse(url.strip())

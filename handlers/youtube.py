@@ -8,9 +8,23 @@ from yt_dlp import YoutubeDL
 
 import keyboards as kb
 import messages as bm
-from config import OUTPUT_DIR, CHANNEL_ID, MAX_FILE_SIZE, PLAYLIST_MAX_ITEMS
+from config import (
+    ADMINS_UID,
+    CHANNEL_ID,
+    MAX_FILE_SIZE,
+    OUTPUT_DIR,
+    PLAYLIST_BATCH_SIZE,
+    PLAYLIST_MAX_ITEMS,
+)
 from handlers.deps import build_handler_dependencies
 from handlers.request_dedupe import claim_message_request
+from services.runtime.playlist_jobs import (
+    cancel_playlist_job,
+    create_playlist_job,
+    get_playlist_job,
+    playlist_stop_keyboard,
+    remove_playlist_job,
+)
 from handlers.youtube_inline import (
     handle_youtube_music_inline_query,
     handle_youtube_video_inline_query,
@@ -800,68 +814,126 @@ async def download_playlist(
         playlist_title = playlist.get("title") or "YouTube Playlist"
         total_detected = int(playlist.get("total_count") or len(entries))
         use_audio = as_audio or bool(playlist.get("is_music"))
+        total_items = len(entries)
+        batch_size = max(1, int(PLAYLIST_BATCH_SIZE or 20))
+        total_waves = (total_items + batch_size - 1) // batch_size
 
-        await safe_delete_message(status_message)
-        status_message = None
-        if show_service_status:
-            status_message = await message.answer(
-                bm.playlist_started(playlist_title, len(entries), total_detected),
-                parse_mode="HTML",
-            )
+        job = create_playlist_job(
+            message.from_user.id if message.from_user else 0,
+            message.chat.id,
+        )
+        stop_kb = playlist_stop_keyboard(job.job_id)
 
-        delivered_count = 0
-        for index, entry in enumerate(entries, start=1):
-            item_url = entry.get("url")
-            item_title = entry.get("title")
-            if not item_url:
-                continue
+        try:
+            await safe_delete_message(status_message)
+            status_message = None
             if show_service_status:
-                await safe_edit_text(
-                    status_message,
-                    bm.playlist_item_progress(index, len(entries), item_title),
+                status_message = await message.answer(
+                    bm.playlist_started(
+                        playlist_title,
+                        total_items,
+                        total_detected,
+                        batch_size=batch_size,
+                    ),
+                    parse_mode="HTML",
+                    reply_markup=stop_kb,
+                )
+
+            delivered_count = 0
+            for index, entry in enumerate(entries, start=1):
+                if job.cancelled:
+                    break
+                item_url = entry.get("url")
+                item_title = entry.get("title")
+                if not item_url:
+                    continue
+                if show_service_status:
+                    await safe_edit_text(
+                        status_message,
+                        bm.playlist_item_progress(
+                            index,
+                            total_items,
+                            item_title,
+                            batch_size=batch_size,
+                        ),
+                        parse_mode="HTML",
+                        reply_markup=stop_kb,
+                    )
+                try:
+                    if use_audio:
+                        ok = await download_music(
+                            message,
+                            direct_url=item_url,
+                            suppress_delete=True,
+                            skip_dedupe=True,
+                            title_hint=item_title,
+                        )
+                    else:
+                        ok = await download_video(
+                            message,
+                            direct_url=item_url,
+                            suppress_delete=True,
+                            skip_dedupe=True,
+                            title_hint=item_title,
+                        )
+                    if ok is not False:
+                        delivered_count += 1
+                except Exception as exc:
+                    logging.error(
+                        "YouTube playlist item failed: index=%s url=%s error=%s",
+                        index,
+                        summarize_url_for_log(item_url),
+                        exc,
+                    )
+
+                if job.cancelled:
+                    break
+
+                if index % batch_size == 0 and index < total_items:
+                    completed_wave = index // batch_size
+                    next_start = index + 1
+                    next_end = min(index + batch_size, total_items)
+                    if show_service_status:
+                        await safe_edit_text(
+                            status_message,
+                            bm.playlist_wave_pause(
+                                completed_wave,
+                                total_waves,
+                                next_start,
+                                next_end,
+                                total_items,
+                            ),
+                            parse_mode="HTML",
+                            reply_markup=stop_kb,
+                        )
+                    for _ in range(6):
+                        if job.cancelled:
+                            break
+                        await asyncio.sleep(0.5)
+
+            if delivered_count > 0:
+                request_lease.mark_success()
+                user_settings = await load_user_settings(db, message)
+                await maybe_delete_user_message(
+                    message, user_settings.get("delete_message")
+                )
+
+            await safe_delete_message(status_message)
+            status_message = None
+            if show_service_status:
+                summary_text = (
+                    bm.playlist_stopped(delivered_count, total_items)
+                    if job.cancelled
+                    else bm.playlist_finished(delivered_count, total_items)
+                )
+                finish_msg = await message.answer(
+                    summary_text,
                     parse_mode="HTML",
                 )
-            try:
-                if use_audio:
-                    ok = await download_music(
-                        message,
-                        direct_url=item_url,
-                        suppress_delete=True,
-                        skip_dedupe=True,
-                        title_hint=item_title,
-                    )
-                else:
-                    ok = await download_video(
-                        message,
-                        direct_url=item_url,
-                        suppress_delete=True,
-                        skip_dedupe=True,
-                        title_hint=item_title,
-                    )
-                if ok is not False:
-                    delivered_count += 1
-            except Exception as exc:
-                logging.error(
-                    "YouTube playlist item failed: index=%s url=%s error=%s",
-                    index,
-                    summarize_url_for_log(item_url),
-                    exc,
-                )
-
-        if delivered_count > 0:
-            request_lease.mark_success()
-            user_settings = await load_user_settings(db, message)
-            await maybe_delete_user_message(message, user_settings.get("delete_message"))
-
-        await safe_delete_message(status_message)
-        status_message = None
-        if show_service_status:
-            finish_msg = await message.answer(
-                bm.playlist_finished(delivered_count, len(entries)),
-                parse_mode="HTML",
-            )
-            await asyncio.sleep(2)
-            await safe_delete_message(finish_msg)
+                await asyncio.sleep(3 if job.cancelled else 2)
+                await safe_delete_message(finish_msg)
+        finally:
+            remove_playlist_job(job.job_id)
     except asyncio.TimeoutError:
         await safe_delete_message(status_message)
         status_message = None
@@ -876,6 +948,33 @@ async def download_playlist(
             request_lease.finish()
         await safe_delete_message(status_message)
     await update_info(message)
+
+
+@router.callback_query(F.data.startswith("playlist_stop:"))
+async def stop_playlist_download_callback(call: types.CallbackQuery):
+    data = call.data or ""
+    job_id = data.split(":", 1)[1] if ":" in data else ""
+    job = get_playlist_job(job_id)
+    caller_id = call.from_user.id if call.from_user else 0
+    if (
+        job is not None
+        and job.user_id
+        and caller_id != job.user_id
+        and caller_id not in (ADMINS_UID or [])
+    ):
+        await call.answer(bm.playlist_stop_unauthorized(), show_alert=True)
+        return
+
+    cancel_playlist_job(job_id)
+    try:
+        await call.answer(bm.playlist_stopping_toast())
+    except Exception:
+        pass
+    if call.message:
+        try:
+            await call.message.edit_reply_markup(reply_markup=None)
+        except Exception:
+            pass
 
 
 @router.callback_query(F.data.startswith("audio:youtube:"))

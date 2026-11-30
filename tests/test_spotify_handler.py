@@ -137,3 +137,60 @@ async def test_process_spotify_playlist_downloads_and_uses_cache_for_tracks(monk
     spotify.download_mp3_with_ytdlp_metrics.assert_not_awaited()
     assert message.reply_audio.await_args_list[0].kwargs["title"] == "Track 1"
     assert message.reply_audio.await_args_list[1].kwargs["title"] == "Track 2"
+
+
+@pytest.mark.asyncio
+async def test_process_spotify_playlist_batches_waves_and_supports_stop(monkeypatch):
+    status_msg = SimpleNamespace(delete=AsyncMock())
+    message = SimpleNamespace(
+        from_user=SimpleNamespace(id=7, username="tester", full_name="Tester"),
+        business_connection_id=None,
+        chat=SimpleNamespace(id=99, type="private"),
+        answer=AsyncMock(return_value=status_msg),
+        reply_audio=AsyncMock(
+            return_value=SimpleNamespace(audio=SimpleNamespace(file_id="cached-track-id"))
+        ),
+        reply=AsyncMock(),
+    )
+    playlist_data = {
+        "id": "spotify:playlist:PLWAVE",
+        "spotify_id": "PLWAVE",
+        "kind": "playlist",
+        "title": "Wave Playlist",
+        "total_count": 3,
+        "tracks": [
+            {
+                "spotify_id": f"T{i}",
+                "title": f"Track {i}",
+                "artists": f"Artist {i}",
+                "duration": 180,
+                "url": f"https://open.spotify.com/track/T{i}",
+                "source_url": f"https://open.spotify.com/track/T{i}",
+            }
+            for i in range(1, 4)
+        ],
+    }
+
+    monkeypatch.setattr(spotify, "PLAYLIST_BATCH_SIZE", 2)
+    monkeypatch.setattr(spotify, "should_skip_duplicate_business_message", AsyncMock(return_value=False))
+    monkeypatch.setattr(spotify, "react_to_message", AsyncMock())
+    monkeypatch.setattr(spotify, "send_analytics", AsyncMock())
+    monkeypatch.setattr(spotify, "load_user_settings", AsyncMock(return_value={"captions": "off", "delete_message": "off"}))
+    monkeypatch.setattr(spotify, "get_bot_url", AsyncMock(return_value="https://t.me/maxloadbot"))
+    monkeypatch.setattr(spotify, "get_spotify_playlist", AsyncMock(return_value=playlist_data))
+    monkeypatch.setattr(spotify.db, "get_file_id", AsyncMock(side_effect=lambda key: f"cached-{key}"))
+    monkeypatch.setattr(spotify, "download_mp3_with_ytdlp_metrics", AsyncMock())
+    monkeypatch.setattr(spotify, "send_chat_action_if_needed", AsyncMock())
+    safe_edit_mock = AsyncMock(return_value=True)
+    monkeypatch.setattr(spotify, "safe_edit_text", safe_edit_mock)
+    monkeypatch.setattr(spotify, "safe_delete_message", AsyncMock())
+    monkeypatch.setattr(spotify, "update_info", AsyncMock())
+    monkeypatch.setattr(spotify.asyncio, "sleep", AsyncMock())
+
+    await spotify.process_spotify_playlist(
+        message, direct_url="https://open.spotify.com/playlist/PLWAVE"
+    )
+
+    assert message.reply_audio.await_count == 3
+    edited_texts = [call.args[1] for call in safe_edit_mock.await_args_list]
+    assert any("⏸" in text and "1/2" in text for text in edited_texts)

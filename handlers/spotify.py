@@ -9,8 +9,13 @@ from aiogram.types import FSInputFile
 
 import messages as bm
 from app_context import bot, db, send_analytics
-from config import MAX_FILE_SIZE, PLAYLIST_MAX_ITEMS
+from config import MAX_FILE_SIZE, PLAYLIST_BATCH_SIZE, PLAYLIST_MAX_ITEMS
 from handlers.request_dedupe import claim_message_request
+from services.runtime.playlist_jobs import (
+    create_playlist_job,
+    playlist_stop_keyboard,
+    remove_playlist_job,
+)
 from handlers.user import update_info
 from handlers.utils import (
     get_bot_avatar_thumbnail,
@@ -317,53 +322,113 @@ async def process_spotify_playlist(
 
         playlist_title = playlist.get("title") or "Spotify Playlist"
         total_detected = int(playlist.get("total_count") or len(tracks))
+        total_items = len(tracks)
+        batch_size = max(1, int(PLAYLIST_BATCH_SIZE or 20))
+        total_waves = (total_items + batch_size - 1) // batch_size
 
-        await safe_delete_message(status_message)
-        status_message = None
-        if show_service_status:
-            status_message = await message.answer(
-                bm.playlist_started(playlist_title, len(tracks), total_detected),
-                parse_mode="HTML",
-            )
+        job = create_playlist_job(
+            message.from_user.id if message.from_user else 0,
+            message.chat.id,
+        )
+        stop_kb = playlist_stop_keyboard(job.job_id)
 
-        delivered_count = 0
-        for index, track in enumerate(tracks, start=1):
-            track_url = track.get("url") or track.get("source_url")
-            if not track_url:
-                continue
-            item_label = " - ".join(
-                v for v in (track.get("artists"), track.get("title")) if v and v != "Unknown artist"
-            ) or track.get("title")
+        try:
+            await safe_delete_message(status_message)
+            status_message = None
             if show_service_status:
-                await safe_edit_text(
-                    status_message,
-                    bm.playlist_item_progress(index, len(tracks), item_label),
+                status_message = await message.answer(
+                    bm.playlist_started(
+                        playlist_title,
+                        total_items,
+                        total_detected,
+                        batch_size=batch_size,
+                    ),
+                    parse_mode="HTML",
+                    reply_markup=stop_kb,
+                )
+
+            delivered_count = 0
+            for index, track in enumerate(tracks, start=1):
+                if job.cancelled:
+                    break
+                track_url = track.get("url") or track.get("source_url")
+                if not track_url:
+                    continue
+                item_label = " - ".join(
+                    v
+                    for v in (track.get("artists"), track.get("title"))
+                    if v and v != "Unknown artist"
+                ) or track.get("title")
+                if show_service_status:
+                    await safe_edit_text(
+                        status_message,
+                        bm.playlist_item_progress(
+                            index,
+                            total_items,
+                            item_label,
+                            batch_size=batch_size,
+                        ),
+                        parse_mode="HTML",
+                        reply_markup=stop_kb,
+                    )
+                ok = await process_spotify(
+                    message,
+                    direct_url=track_url,
+                    preloaded_track=track,
+                    suppress_delete=True,
+                    skip_dedupe=True,
+                )
+                if ok is not False:
+                    delivered_count += 1
+
+                if job.cancelled:
+                    break
+
+                if index % batch_size == 0 and index < total_items:
+                    completed_wave = index // batch_size
+                    next_start = index + 1
+                    next_end = min(index + batch_size, total_items)
+                    if show_service_status:
+                        await safe_edit_text(
+                            status_message,
+                            bm.playlist_wave_pause(
+                                completed_wave,
+                                total_waves,
+                                next_start,
+                                next_end,
+                                total_items,
+                            ),
+                            parse_mode="HTML",
+                            reply_markup=stop_kb,
+                        )
+                    for _ in range(6):
+                        if job.cancelled:
+                            break
+                        await asyncio.sleep(0.5)
+
+            if delivered_count > 0:
+                request_lease.mark_success()
+                user_settings = await load_user_settings(db, message)
+                await maybe_delete_user_message(
+                    message, user_settings.get("delete_message")
+                )
+
+            await safe_delete_message(status_message)
+            status_message = None
+            if show_service_status:
+                summary_text = (
+                    bm.playlist_stopped(delivered_count, total_items)
+                    if job.cancelled
+                    else bm.playlist_finished(delivered_count, total_items)
+                )
+                finish_msg = await message.answer(
+                    summary_text,
                     parse_mode="HTML",
                 )
-            ok = await process_spotify(
-                message,
-                direct_url=track_url,
-                preloaded_track=track,
-                suppress_delete=True,
-                skip_dedupe=True,
-            )
-            if ok is not False:
-                delivered_count += 1
-
-        if delivered_count > 0:
-            request_lease.mark_success()
-            user_settings = await load_user_settings(db, message)
-            await maybe_delete_user_message(message, user_settings.get("delete_message"))
-
-        await safe_delete_message(status_message)
-        status_message = None
-        if show_service_status:
-            finish_msg = await message.answer(
-                bm.playlist_finished(delivered_count, len(tracks)),
-                parse_mode="HTML",
-            )
-            await asyncio.sleep(2)
-            await safe_delete_message(finish_msg)
+                await asyncio.sleep(3 if job.cancelled else 2)
+                await safe_delete_message(finish_msg)
+        finally:
+            remove_playlist_job(job.job_id)
     except SpotifyError as exc:
         logging.warning("Spotify playlist metadata error: url=%s error=%s", source_url, exc)
         await safe_delete_message(status_message)

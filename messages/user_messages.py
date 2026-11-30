@@ -1004,8 +1004,26 @@ def batch_links_finished(total: int):
     )
 
 
-def playlist_started(title: str, processed_total: int, detected_total: int | None = None):
+def playlist_started(title: str, processed_total: int, detected_total: int | None = None, batch_size: int = 20):
     safe_title = _html.escape(str(title or "Playlist"))
+    if processed_total > batch_size:
+        total_waves = (processed_total + batch_size - 1) // batch_size
+        return tr_text(
+            {
+                "tr": (
+                    f"📂 <b>{safe_title}</b> oynatma listesi bulundu (<b>{processed_total}</b> medya).\n"
+                    f"📦 {batch_size}'şerli <b>{total_waves} paket</b> halinde otomatik indiriliyor..."
+                ),
+                "ru": (
+                    f"📂 Найден плейлист <b>{safe_title}</b> (<b>{processed_total}</b> медиа).\n"
+                    f"📦 Автоматическая загрузка <b>{total_waves} пакетами</b> по {batch_size} шт..."
+                ),
+                "en": (
+                    f"📂 Found playlist <b>{safe_title}</b> (<b>{processed_total}</b> items).\n"
+                    f"📦 Automatically downloading in <b>{total_waves} batches</b> of {batch_size}..."
+                ),
+            }
+        )
     if detected_total is not None and detected_total > processed_total:
         return tr_text(
             {
@@ -1041,21 +1059,97 @@ def playlist_started(title: str, processed_total: int, detected_total: int | Non
     )
 
 
-def playlist_item_progress(current: int, total: int, item_title: str | None = None):
+def playlist_item_progress(current: int, total: int, item_title: str | None = None, batch_size: int = 20):
+    wave_prefix = ""
+    if total > batch_size:
+        current_wave = ((current - 1) // batch_size) + 1
+        total_waves = (total + batch_size - 1) // batch_size
+        wave_prefix = tr_text(
+            {
+                "tr": f"📦 Paket {current_wave}/{total_waves} • ",
+                "ru": f"📦 Пакет {current_wave}/{total_waves} • ",
+                "en": f"📦 Batch {current_wave}/{total_waves} • ",
+            }
+        )
     if item_title:
         safe_item = _html.escape(str(item_title))
         return tr_text(
             {
-                "tr": f"⏳ Liste öğesi işleniyor ({current}/{total}): <b>{safe_item}</b>",
-                "ru": f"⏳ Обработка элемента ({current}/{total}): <b>{safe_item}</b>",
-                "en": f"⏳ Processing playlist item ({current}/{total}): <b>{safe_item}</b>",
+                "tr": f"⏳ {wave_prefix}Öğe işleniyor ({current}/{total}): <b>{safe_item}</b>",
+                "ru": f"⏳ {wave_prefix}Обработка ({current}/{total}): <b>{safe_item}</b>",
+                "en": f"⏳ {wave_prefix}Processing ({current}/{total}): <b>{safe_item}</b>",
             }
         )
     return tr_text(
         {
-            "tr": f"⏳ Liste öğesi işleniyor ({current}/{total})...",
-            "ru": f"⏳ Обработка элемента плейлиста ({current}/{total})...",
-            "en": f"⏳ Processing playlist item ({current}/{total})...",
+            "tr": f"⏳ {wave_prefix}Liste öğesi işleniyor ({current}/{total})...",
+            "ru": f"⏳ {wave_prefix}Обработка элемента плейлиста ({current}/{total})...",
+            "en": f"⏳ {wave_prefix}Processing playlist item ({current}/{total})...",
+        }
+    )
+
+
+def playlist_wave_pause(
+    completed_wave: int,
+    total_waves: int,
+    next_start: int,
+    next_end: int,
+    total: int,
+):
+    return tr_text(
+        {
+            "tr": (
+                f"⏸ <b>{completed_wave}/{total_waves}. paket</b> tamamlandı.\n"
+                f"Sonraki pakete (<b>{next_start}–{next_end} / {total}</b>) geçiliyor..."
+            ),
+            "ru": (
+                f"⏸ <b>Пакет {completed_wave}/{total_waves}</b> завершён.\n"
+                f"Перехожу к следующему пакету (<b>{next_start}–{next_end} / {total}</b>)..."
+            ),
+            "en": (
+                f"⏸ <b>Batch {completed_wave}/{total_waves}</b> finished.\n"
+                f"Moving to next batch (<b>{next_start}–{next_end} / {total}</b>)..."
+            ),
+        }
+    )
+
+
+def playlist_stop_button():
+    return tr_text(
+        {
+            "tr": "⏹ İndirmeyi Durdur",
+            "ru": "⏹ Остановить загрузку",
+            "en": "⏹ Stop Download",
+        }
+    )
+
+
+def playlist_stopping_toast():
+    return tr_text(
+        {
+            "tr": "⏹ İndirme durduruluyor...",
+            "ru": "⏹ Останавливаю загрузку...",
+            "en": "⏹ Stopping download...",
+        }
+    )
+
+
+def playlist_stop_unauthorized():
+    return tr_text(
+        {
+            "tr": "Bu indirmeyi yalnızca başlatan kullanıcı durdurabilir.",
+            "ru": "Остановить эту загрузку может только запустивший её пользователь.",
+            "en": "Only the user who started this download can stop it.",
+        }
+    )
+
+
+def playlist_stopped(delivered_total: int, processed_total: int):
+    return tr_text(
+        {
+            "tr": f"⏹ Oynatma listesi indirmesi durduruldu ({delivered_total}/{processed_total} medya teslim edildi).",
+            "ru": f"⏹ Загрузка плейлиста остановлена (доставлено {delivered_total} из {processed_total}).",
+            "en": f"⏹ Playlist download stopped ({delivered_total}/{processed_total} items delivered).",
         }
     )
 
