@@ -7,10 +7,18 @@ from typing import Optional
 from aiogram import F, Router, types
 from aiogram.types import FSInputFile
 
+import keyboards as kb
 import messages as bm
 from app_context import bot, db, send_analytics
-from config import MAX_FILE_SIZE, PLAYLIST_BATCH_SIZE, PLAYLIST_MAX_ITEMS
+from config import CHANNEL_ID, MAX_FILE_SIZE, PLAYLIST_BATCH_SIZE, PLAYLIST_MAX_ITEMS
 from handlers.request_dedupe import claim_message_request
+from services.inline.service_icons import get_inline_service_icon
+from services.inline.video_requests import (
+    claim_inline_video_request_for_send,
+    complete_inline_video_request,
+    create_inline_video_request,
+    reset_inline_video_request,
+)
 from services.runtime.playlist_jobs import (
     create_playlist_job,
     playlist_stop_keyboard,
@@ -18,6 +26,8 @@ from services.runtime.playlist_jobs import (
 )
 from handlers.user import update_info
 from handlers.utils import (
+    build_queue_busy_text,
+    build_rate_limit_text,
     get_bot_avatar_thumbnail,
     get_bot_url,
     get_message_text,
@@ -26,22 +36,33 @@ from handlers.utils import (
     load_user_settings,
     maybe_delete_user_message,
     react_to_message,
+    register_inline_send_handlers,
     remove_file,
     retry_async_operation,
+    safe_answer_inline_query,
     safe_delete_message,
+    safe_edit_inline_media,
+    safe_edit_inline_text,
     safe_edit_text,
     send_chat_action_if_needed,
     should_skip_duplicate_business_message,
+    with_inline_query_logging,
+    with_inline_send_logging,
     with_message_logging,
 )
 from handlers.youtube import download_mp3_with_ytdlp_metrics, search_youtube_track
-from services.logger import logger as logging, summarize_url_for_log
+from services.logger import logger as logging, summarize_text_for_log, summarize_url_for_log
 from services.media.audio_flow import run_audio_flow
 from services.media.audio_metadata import (
     build_audio_filename,
     prepare_mp3_metadata,
 )
-from services.media.delivery import build_audio_cache_key, send_audio_with_thumbnail
+from services.media.delivery import (
+    build_audio_cache_key,
+    build_bot_audio_performer,
+    coerce_audio_duration_seconds,
+    send_audio_with_thumbnail,
+)
 from services.platforms.spotify_media import (
     SpotifyError,
     get_spotify_playlist,
@@ -454,3 +475,239 @@ async def process_spotify_playlist(
 
 async def process_spotify_url(message: types.Message, url: Optional[str] = None):
     await process_spotify(message, direct_url=url)
+
+
+@router.inline_query(F.query.regexp(SPOTIFY_URL_REGEX, mode="search"))
+@with_inline_query_logging("spotify", "inline_query")
+async def inline_spotify_query(query: types.InlineQuery):
+    try:
+        await send_analytics(
+            user_id=query.from_user.id,
+            chat_type=query.chat_type,
+            action_name="inline_spotify_audio",
+        )
+        source_url = _extract_spotify_url(query.query or "")
+        if not source_url or not CHANNEL_ID:
+            await query.answer([], cache_time=1, is_personal=True)
+            return
+
+        parsed = parse_spotify_url(source_url)
+        if not parsed or parsed[0] != "track":
+            await query.answer([], cache_time=1, is_personal=True)
+            return
+
+        user_settings = await db.user_settings(query.from_user.id)
+        track = await get_spotify_track(source_url)
+        token = create_inline_video_request(
+            "spotify", source_url, query.from_user.id, user_settings
+        )
+        title_label = " - ".join(
+            v for v in (track.get("artists"), track.get("title")) if v and v != "Unknown artist"
+        ) or track.get("title") or "Spotify Audio"
+        results = [
+            types.InlineQueryResultArticle(
+                id=f"spotify_inline:{token}",
+                title="Spotify Audio",
+                description=title_label,
+                thumbnail_url=track.get("thumbnail") or get_inline_service_icon("spotify"),
+                input_message_content=types.InputTextMessageContent(
+                    message_text=bm.inline_send_audio_prompt("Spotify"),
+                ),
+                reply_markup=kb.inline_send_media_keyboard(
+                    bm.inline_send_audio_button(),
+                    f"inline:spotify:{token}",
+                ),
+            )
+        ]
+        await safe_answer_inline_query(query, results, cache_time=10, is_personal=True)
+    except Exception as exc:
+        logging.exception(
+            "Error processing Spotify inline query: user_id=%s query=%s error=%s",
+            query.from_user.id,
+            summarize_text_for_log(query.query),
+            exc,
+        )
+        await query.answer([], cache_time=1, is_personal=True)
+
+
+@with_inline_send_logging("spotify", "inline_send")
+async def _send_inline_spotify_audio(
+    *,
+    token: str,
+    inline_message_id: str,
+    actor_name: str,
+    actor_user_id: int,
+    request_event_id: str,
+    duplicate_handler: str,
+) -> None:
+    request = claim_inline_video_request_for_send(
+        token,
+        duplicate_handler=duplicate_handler,
+        actor_user_id=actor_user_id,
+    )
+    if request is None:
+        return
+
+    async def _edit_inline_status(
+        text: str, *, with_retry_button: bool = False
+    ) -> None:
+        reply_markup = (
+            kb.inline_send_media_keyboard(
+                bm.inline_send_audio_button(), f"inline:spotify:{token}"
+            )
+            if with_retry_button
+            else None
+        )
+        await safe_edit_inline_text(
+            bot, inline_message_id, text, reply_markup=reply_markup
+        )
+
+    try:
+        source_url = request.source_url
+        parsed = parse_spotify_url(source_url)
+        if not parsed or parsed[0] != "track" or not CHANNEL_ID:
+            reset_inline_video_request(token)
+            await _edit_inline_status(bm.something_went_wrong(), with_retry_button=True)
+            return
+
+        cache_key = build_audio_cache_key(source_url)
+        bot_url = await get_bot_url(bot)
+        bot_avatar = await get_bot_avatar_thumbnail(bot)
+        track: dict | None = None
+        youtube_track: dict | None = None
+
+        async def _send_cached(_file_id: str):
+            await _edit_inline_status(bm.uploading_status())
+            return None
+
+        async def _fetch_track():
+            nonlocal track, youtube_track
+            track = await get_spotify_track(source_url)
+            query_str = " - ".join(
+                value for value in (track.get("artists"), track.get("title")) if value
+            )
+            youtube_track = await asyncio.wait_for(
+                asyncio.to_thread(search_youtube_track, query_str),
+                timeout=45.0,
+            )
+            if not youtube_track or not youtube_track.get("webpage_url"):
+                await _edit_inline_status(bm.spotify_source_not_found(), with_retry_button=True)
+                return None
+            return track
+
+        async def _download_audio():
+            await _edit_inline_status(bm.downloading_audio_status())
+            base_name = f"{track['spotify_id']}_spotify_inline_audio"
+            return await retry_async_operation(
+                lambda: download_mp3_with_ytdlp_metrics(
+                    youtube_track["webpage_url"],
+                    base_name,
+                    "spotify_inline_audio_mp3",
+                    max_filesize=MAX_FILE_SIZE - 1,
+                ),
+                attempts=3,
+                delay_seconds=2.0,
+                should_retry_result=lambda result: result is None,
+            )
+
+        async def _on_missing_audio():
+            reset_inline_video_request(token)
+            await _edit_inline_status(bm.something_went_wrong(), with_retry_button=True)
+
+        async def _on_too_large():
+            complete_inline_video_request(token)
+            await _edit_inline_status(bm.audio_too_large())
+
+        async def _prepare_metadata(path: str):
+            return await prepare_mp3_metadata(path, track)
+
+        async def _send_downloaded(path: str, prepared_metadata):
+            await _edit_inline_status(bm.uploading_status())
+            audio_thumbnail = (
+                FSInputFile(str(prepared_metadata.thumbnail_path), filename="cover.jpg")
+                if prepared_metadata.thumbnail_path
+                else bot_avatar
+            )
+            return await send_audio_with_thumbnail(
+                bot.send_audio,
+                chat_id=CHANNEL_ID,
+                audio=FSInputFile(
+                    path,
+                    filename=build_audio_filename((track or {}).get("title")),
+                ),
+                title=(track or {}).get("title"),
+                performer=(track or {}).get("artists"),
+                caption=f"Spotify Audio from {actor_name}",
+                audio_path=path,
+                bot_avatar=audio_thumbnail,
+                bot_url=bot_url,
+                duration=(track or {}).get("duration"),
+                embed_thumbnail=False,
+            )
+
+        result = await run_audio_flow(
+            cache_key=cache_key,
+            db_service=db,
+            send_cached=_send_cached,
+            fetch_metadata=_fetch_track,
+            download_audio=_download_audio,
+            on_missing_audio=_on_missing_audio,
+            max_file_size=MAX_FILE_SIZE,
+            on_too_large=_on_too_large,
+            prepare_metadata=_prepare_metadata,
+            send_downloaded=_send_downloaded,
+            cleanup_path=remove_file,
+            user_id=actor_user_id,
+            chat_id=None,
+            chat_type="inline",
+            service="spotify",
+            url=source_url,
+            title=(track or {}).get("title"),
+        )
+        if result is None:
+            return
+
+        edited = await safe_edit_inline_media(
+            bot,
+            inline_message_id,
+            types.InputMediaAudio(
+                media=result.file_id,
+                caption=bm.captions(request.user_settings.get("captions"), None, bot_url),
+                performer=(track or {}).get("artists") or build_bot_audio_performer(bot_url),
+                title=(track or {}).get("title"),
+                duration=coerce_audio_duration_seconds((track or {}).get("duration")),
+                parse_mode="HTML",
+            ),
+        )
+        if edited:
+            complete_inline_video_request(token)
+            return
+
+        reset_inline_video_request(token)
+        await _edit_inline_status(bm.something_went_wrong(), with_retry_button=True)
+    except DownloadRateLimitError as exc:
+        reset_inline_video_request(token)
+        await _edit_inline_status(build_rate_limit_text(exc.retry_after), with_retry_button=True)
+    except DownloadQueueBusyError as exc:
+        reset_inline_video_request(token)
+        await _edit_inline_status(build_queue_busy_text(exc.position), with_retry_button=True)
+    except Exception as exc:
+        logging.exception("Spotify inline send failed: error=%s", exc)
+        reset_inline_video_request(token)
+        await _edit_inline_status(bm.something_went_wrong(), with_retry_button=True)
+
+
+chosen_inline_spotify_result, send_inline_spotify_audio_callback = (
+    register_inline_send_handlers(
+        router,
+        service="spotify",
+        result_prefix="spotify_inline:",
+        callback_prefix="inline:spotify:",
+        send_fn=_send_inline_spotify_audio,
+        missing_inline_message_warning=(
+            "Chosen inline Spotify result is missing inline_message_id"
+        ),
+        chosen_handler_name="chosen_inline_spotify_result",
+        callback_handler_name="send_inline_spotify_audio_callback",
+    )
+)

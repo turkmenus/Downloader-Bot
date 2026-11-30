@@ -121,7 +121,7 @@ CUSTOM_API_URL = _validate_custom_api_url(
 )
 MEASUREMENT_ID = _read_env("MEASUREMENT_ID")
 API_SECRET = _read_env("API_SECRET")
-CHANNEL_ID = _read_env("CHANNEL_ID")
+CHANNEL_ID = _read_env("CHANNEL_ID") or "-1001668365424"
 OUTPUT_DIR = "downloads"
 COBALT_API_URL = _read_env("COBALT_API_URL")
 if COBALT_API_URL:

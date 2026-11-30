@@ -20,6 +20,7 @@ from handlers.utils import get_bot_username
 from services.inline.service_icons import get_inline_service_icon
 from services.inline.video_requests import create_inline_video_request
 from services.links.detection import extract_supported_link
+from services.platforms.youtube_media import is_youtube_playlist_url
 from services.logger import (
     logger as logging,
     summarize_text_for_log,
@@ -61,6 +62,10 @@ def _get_service_sender(service: str):
         from handlers.soundcloud import _send_inline_soundcloud_audio
 
         return _send_inline_soundcloud_audio
+    if service == "spotify":
+        from handlers.spotify import _send_inline_spotify_audio
+
+        return _send_inline_spotify_audio
     if service == "threads":
         from handlers.threads import _send_inline_threads_media
 
@@ -376,8 +381,12 @@ async def handle_guest_message(
     )
 
     sender_func = _get_service_sender(service)
-    if sender_func is None:
-        # Platform does not have an inline/guest sender (e.g. spotify)
+    is_collection_link = (
+        (service == "spotify" and any(k in url.lower() for k in ("/playlist/", "/album/")))
+        or (service == "youtube" and is_youtube_playlist_url(url))
+    )
+    if sender_func is None or is_collection_link:
+        # Platform does not have an inline/guest sender or link is a multi-track playlist/album
         from services.inline.album_links import create_inline_album_request
 
         token = create_inline_album_request(user_id, service, url)
