@@ -13,11 +13,11 @@ def welcome_message():
     return tr_text(
         {
             "tr": (
-                '<b>MaxLoad\'a Hoş Geldiniz <tg-emoji emoji-id="5420141555233071341">❤️</tg-emoji></b>\n\n'
+                '<b>HSM Arhiwator\'a Hoş Geldiniz <tg-emoji emoji-id="5420141555233071341">❤️</tg-emoji></b>\n\n'
                 "Tek bir bağlantı gönderin ya da aynı mesaja birden fazla bağlantı yapıştırın; indirebildiklerimi hemen göndereyim.\n\n"
                 "<b>Desteklenen siteler</b>\n"
                 '<tg-emoji emoji-id="5233671414023753035">📷</tg-emoji> Instagram\n'
-                "📘 Facebook Reels\n"
+                '<tg-emoji emoji-id="5449759615346548186">📘</tg-emoji> Facebook Reels\n'
                 '<tg-emoji emoji-id="5370693953236539466">🧵</tg-emoji> Threads\n'
                 '<tg-emoji emoji-id="5233597424622144804">🎵</tg-emoji> TikTok\n'
                 '<tg-emoji emoji-id="5233311027612913110">▶️</tg-emoji> YouTube\n'
@@ -28,11 +28,11 @@ def welcome_message():
                 "Satır içi (inline) modu denemek, ayarları düzenlemek veya botu paylaşmak için aşağıdaki butonları kullanın."
             ),
             "ru": (
-                '<b>Добро пожаловать в MaxLoad <tg-emoji emoji-id="5420141555233071341">❤️</tg-emoji></b>\n\n'
+                '<b>Добро пожаловать в HSM Arhiwator <tg-emoji emoji-id="5420141555233071341">❤️</tg-emoji></b>\n\n'
                 "Отправьте одну ссылку или вставьте сразу несколько в одном сообщении — я скачаю всё, что смогу.\n\n"
                 "<b>Поддерживаемые сервисы</b>\n"
                 '<tg-emoji emoji-id="5233671414023753035">📷</tg-emoji> Instagram\n'
-                "📘 Facebook Reels\n"
+                '<tg-emoji emoji-id="5449759615346548186">📘</tg-emoji> Facebook Reels\n'
                 '<tg-emoji emoji-id="5370693953236539466">🧵</tg-emoji> Threads\n'
                 '<tg-emoji emoji-id="5233597424622144804">🎵</tg-emoji> TikTok\n'
                 '<tg-emoji emoji-id="5233311027612913110">▶️</tg-emoji> YouTube\n'
@@ -43,11 +43,11 @@ def welcome_message():
                 "Используйте кнопки ниже, чтобы попробовать inline-режим, изменить настройки или поделиться ботом."
             ),
             "en": (
-                '<b>Welcome to MaxLoad <tg-emoji emoji-id="5420141555233071341">❤️</tg-emoji></b>\n\n'
+                '<b>Welcome to HSM Arhiwator <tg-emoji emoji-id="5420141555233071341">❤️</tg-emoji></b>\n\n'
                 "Send one link, or paste several links in one message, and I'll download what I can.\n\n"
                 "<b>Supported sites</b>\n"
                 '<tg-emoji emoji-id="5233671414023753035">📷</tg-emoji> Instagram\n'
-                "📘 Facebook Reels\n"
+                '<tg-emoji emoji-id="5449759615346548186">📘</tg-emoji> Facebook Reels\n'
                 '<tg-emoji emoji-id="5370693953236539466">🧵</tg-emoji> Threads\n'
                 '<tg-emoji emoji-id="5233597424622144804">🎵</tg-emoji> TikTok\n'
                 '<tg-emoji emoji-id="5233311027612913110">▶️</tg-emoji> YouTube\n'
@@ -292,9 +292,9 @@ def captions(user_captions, post_caption, bot_url, *, limit: int = 1024):
 
     footer_template = tr_text(
         {
-            "tr": '<tg-emoji emoji-id="5283080528818360566">🚀</tg-emoji> <a href="{bot_url}">MaxLoad</a> ile indirildi',
-            "ru": '<tg-emoji emoji-id="5283080528818360566">🚀</tg-emoji> Скачано с <a href="{bot_url}">MaxLoad</a>',
-            "en": '<tg-emoji emoji-id="5283080528818360566">🚀</tg-emoji> Powered by <a href="{bot_url}">MaxLoad</a>',
+            "tr": '<tg-emoji emoji-id="5283080528818360566">🚀</tg-emoji> <a href="{bot_url}">HSM Arhiwator</a> ile indirildi',
+            "ru": '<tg-emoji emoji-id="5283080528818360566">🚀</tg-emoji> Скачано с <a href="{bot_url}">HSM Arhiwator</a>',
+            "en": '<tg-emoji emoji-id="5283080528818360566">🚀</tg-emoji> Powered by <a href="{bot_url}">HSM Arhiwator</a>',
         }
     )
     footer = footer_template.format(bot_url=bot_url)
@@ -320,9 +320,9 @@ def captions(user_captions, post_caption, bot_url, *, limit: int = 1024):
 def downloading_audio_status():
     return tr_text(
         {
-            "tr": "🎧 Ses indiriliyor...",
-            "ru": "🎧 Скачиваю аудио...",
-            "en": "🎧 Downloading audio...",
+            "tr": "<tg-emoji emoji-id='5188621441926438751'>🎧</tg-emoji> Ses indiriliyor...",
+            "ru": "<tg-emoji emoji-id='5188621441926438751'>🎧</tg-emoji> Скачиваю аудио...",
+            "en": "<tg-emoji emoji-id='5188621441926438751'>🎧</tg-emoji> Downloading audio...",
         }
     )
 
@@ -340,9 +340,9 @@ def downloading_video_status():
 def uploading_status():
     return tr_text(
         {
-            "tr": "☁️ Dosya Telegram'a yükleniyor...",
-            "ru": "☁️ Загружаю файл в Telegram...",
-            "en": "☁️ Uploading file to Telegram...",
+            "tr": "<tg-emoji emoji-id='5287571024500498635'>☁️</tg-emoji> Dosya Telegram'a yükleniyor...",
+            "ru": "<tg-emoji emoji-id='5287571024500498635'>☁️</tg-emoji> Загружаю файл в Telegram...",
+            "en": "<tg-emoji emoji-id='5287571024500498635'>☁️</tg-emoji> Uploading file to Telegram...",
         }
     )
 
@@ -350,9 +350,9 @@ def uploading_status():
 def retrying_again_status(next_attempt: int, total_attempts: int):
     return tr_text(
         {
-            "tr": f"Hata oluştu, yeniden deneniyor... ({next_attempt}/{total_attempts})",
-            "ru": f"Ошибка, пробую снова... ({next_attempt}/{total_attempts})",
-            "en": f"Error, trying again... ({next_attempt}/{total_attempts})",
+            "tr": f"<tg-emoji emoji-id='5264727218734524899'>🔄</tg-emoji> Hata oluştu, yeniden deneniyor... ({next_attempt}/{total_attempts})",
+            "ru": f"<tg-emoji emoji-id='5264727218734524899'>🔄</tg-emoji> Ошибка, пробую снова... ({next_attempt}/{total_attempts})",
+            "en": f"<tg-emoji emoji-id='5264727218734524899'>🔄</tg-emoji> Error, trying again... ({next_attempt}/{total_attempts})",
         }
     )
 
@@ -370,9 +370,9 @@ def dm_start_required():
 def duplicate_link_processing():
     return tr_text(
         {
-            "tr": "Bu bağlantı zaten işleniyor. Lütfen birkaç saniye bekleyin.",
-            "ru": "Эта ссылка уже обрабатывается. Подождите несколько секунд.",
-            "en": "This link is already being processed. Wait a few seconds.",
+            "tr": "<tg-emoji emoji-id='5451732530048802485'>⏳</tg-emoji> Bu bağlantı zaten işleniyor. Lütfen birkaç saniye bekleyin.",
+            "ru": "<tg-emoji emoji-id='5451732530048802485'>⏳</tg-emoji> Эта ссылка уже обрабатывается. Подождите несколько секунд.",
+            "en": "<tg-emoji emoji-id='5451732530048802485'>⏳</tg-emoji> This link is already being processed. Wait a few seconds.",
         }
     )
 
@@ -380,9 +380,9 @@ def duplicate_link_processing():
 def duplicate_link_recently_processed():
     return tr_text(
         {
-            "tr": "Bu bağlantı az önce işlendi. Hâlâ ihtiyacınız varsa birkaç saniye sonra tekrar deneyin.",
-            "ru": "Эта ссылка только что была обработана. Если она всё ещё нужна, попробуйте снова через несколько секунд.",
-            "en": "This link was just handled. If you still need it, try again in a few seconds.",
+            "tr": "<tg-emoji emoji-id='5451646226975955576'>⌛️</tg-emoji> Bu bağlantı az önce işlendi. Hâlâ ihtiyacınız varsa birkaç saniye sonra tekrar deneyin.",
+            "ru": "<tg-emoji emoji-id='5451646226975955576'>⌛️</tg-emoji> Эта ссылка только что была обработана. Если она всё ещё нужна, попробуйте снова через несколько секунд.",
+            "en": "<tg-emoji emoji-id='5451646226975955576'>⌛️</tg-emoji> This link was just handled. If you still need it, try again in a few seconds.",
         }
     )
 
@@ -738,9 +738,9 @@ def inline_single_videos_only_text(service_name: str):
 def inline_send_video_prompt(service_name: str):
     return tr_text(
         {
-            "tr": f"{service_name} videosu hazırlanıyor...\nOtomatik başlamazsa aşağıdaki butona dokunun.",
-            "ru": f"Видео {service_name} подготавливается...\nЕсли отправка не начнётся автоматически, нажмите кнопку ниже.",
-            "en": f"{service_name} video is being prepared...\nIf it does not start automatically, tap the button below.",
+            "tr": f"<tg-emoji emoji-id='5375464961822695044'>🎬</tg-emoji> {service_name} videosu hazırlanıyor...\nOtomatik başlamazsa aşağıdaki butona dokunun.",
+            "ru": f"<tg-emoji emoji-id='5375464961822695044'>🎬</tg-emoji> Видео {service_name} подготавливается...\nЕсли отправка не начнётся автоматически, нажмите кнопку ниже.",
+            "en": f"<tg-emoji emoji-id='5375464961822695044'>🎬</tg-emoji> {service_name} video is being prepared...\nIf it does not start automatically, tap the button below.",
         }
     )
 
@@ -748,9 +748,9 @@ def inline_send_video_prompt(service_name: str):
 def inline_send_photo_prompt(service_name: str):
     return tr_text(
         {
-            "tr": f"{service_name} fotoğrafı hazırlanıyor...\nOtomatik başlamazsa aşağıdaki butona dokunun.",
-            "ru": f"Фото {service_name} подготавливается...\nЕсли отправка не начнётся автоматически, нажмите кнопку ниже.",
-            "en": f"{service_name} photo is being prepared...\nIf it does not start automatically, tap the button below.",
+            "tr": f"<tg-emoji emoji-id='5375074927252621134'>🖼</tg-emoji> {service_name} fotoğrafı hazırlanıyor...\nOtomatik başlamazsa aşağıdaki butona dokunun.",
+            "ru": f"<tg-emoji emoji-id='5375074927252621134'>🖼</tg-emoji> Фото {service_name} подготавливается...\nЕсли отправка не начнётся автоматически, нажмите кнопку ниже.",
+            "en": f"<tg-emoji emoji-id='5375074927252621134'>🖼</tg-emoji> {service_name} photo is being prepared...\nIf it does not start automatically, tap the button below.",
         }
     )
 
@@ -758,9 +758,9 @@ def inline_send_photo_prompt(service_name: str):
 def inline_send_audio_prompt(service_name: str):
     return tr_text(
         {
-            "tr": f"{service_name} sesi hazırlanıyor...\nOtomatik başlamazsa aşağıdaki butona dokunun.",
-            "ru": f"Аудио {service_name} подготавливается...\nЕсли отправка не начнётся автоматически, нажмите кнопку ниже.",
-            "en": f"{service_name} audio is being prepared...\nIf it does not start automatically, tap the button below.",
+            "tr": f"<tg-emoji emoji-id='5188621441926438751'>🎧</tg-emoji> {service_name} sesi hazırlanıyor...\nOtomatik başlamazsa aşağıdaki butona dokunun.",
+            "ru": f"<tg-emoji emoji-id='5188621441926438751'>🎧</tg-emoji> Аудио {service_name} подготавливается...\nЕсли отправка не начнётся автоматически, нажмите кнопку ниже.",
+            "en": f"<tg-emoji emoji-id='5188621441926438751'>🎧</tg-emoji> {service_name} audio is being prepared...\nIf it does not start automatically, tap the button below.",
         }
     )
 
@@ -845,11 +845,11 @@ def category_settings_text(category: str) -> str:
 
 
 def help_message(bot_username: str | None = None) -> str:
-    username = bot_username or "MaxLoadBot"
+    username = bot_username or "wideougratbot"
     return tr_text(
         {
             "tr": (
-                "<b>📖 MaxLoad Yardım ve Rehber</b>\n\n"
+                "<b><tg-emoji emoji-id='5226512880362332956'>📖</tg-emoji> HSM Arhiwator Yardım ve Rehber</b>\n\n"
                 "Tek bir bağlantı gönderin veya tek mesaja birden fazla bağlantı yapıştırın. Bot medyayı otomatik olarak çıkarıp gönderir.\n\n"
                 "<blockquote expandable><b>📷 Instagram, Facebook & Threads</b>\n"
                 "• Gönderi, Reels, IGTV ve Hikaye indirme\n"
@@ -869,16 +869,16 @@ def help_message(bot_username: str | None = None) -> str:
                 "• Pinterest video ve görsel Pin'leri</blockquote>\n\n"
                 "<blockquote expandable><b>🎧 SoundCloud & 🟢 Spotify</b>\n"
                 "• Yüksek kaliteli SoundCloud ses parçaları\n"
-                "• Spotify parça eşleştirme ve ses indirme</blockquote>\n\n"
+                "• Spotify parça ve oynatma listesi indirme</blockquote>\n\n"
                 f"<blockquote expandable><b>⚡ Satır İçi (Inline) Mod</b>\n"
                 f"• Herhangi bir sohbette <code>@{username} [bağlantı]</code> yazın\n"
                 "• Anında önizleme ve doğrudan medya paylaşımı</blockquote>\n\n"
-                "<blockquote expandable><b>📦 Toplu İndirme</b>\n"
+                "<blockquote expandable><b>📦 Toplu & Oynatma Listesi İndirme</b>\n"
                 "• Tek mesajda en fazla 6 bağlantı yapıştırın\n"
-                "• Sohbeti temiz tutmak için sırayla teslim edilir</blockquote>"
+                "• YouTube ve Spotify oynatma listelerini 20'şerli paketlerle indirin</blockquote>"
             ),
             "ru": (
-                "<b>📖 Справка и руководство MaxLoad</b>\n\n"
+                "<b><tg-emoji emoji-id='5226512880362332956'>📖</tg-emoji> Справка и руководство HSM Arhiwator</b>\n\n"
                 "Отправьте одну ссылку или вставьте сразу несколько в одном сообщении. Бот автоматически извлечёт и отправит медиа.\n\n"
                 "<blockquote expandable><b>📷 Instagram, Facebook и Threads</b>\n"
                 "• Скачивание постов, Reels, IGTV и историй\n"
@@ -898,16 +898,16 @@ def help_message(bot_username: str | None = None) -> str:
                 "• Видео- и фото-пины Pinterest</blockquote>\n\n"
                 "<blockquote expandable><b>🎧 SoundCloud и 🟢 Spotify</b>\n"
                 "• Треки SoundCloud в высоком качестве\n"
-                "• Подбор и скачивание треков Spotify</blockquote>\n\n"
+                "• Скачивание треков и плейлистов Spotify</blockquote>\n\n"
                 f"<blockquote expandable><b>⚡ Inline-режим</b>\n"
                 f"• Введите <code>@{username} [ссылка]</code> в любом чате\n"
                 "• Мгновенный предпросмотр и отправка медиа</blockquote>\n\n"
-                "<blockquote expandable><b>📦 Пакетная загрузка</b>\n"
+                "<blockquote expandable><b>📦 Пакетная загрузка и плейлисты</b>\n"
                 "• Вставьте до 6 ссылок в одном сообщении\n"
-                "• Загружаются по очереди, не засоряя чат</blockquote>"
+                "• Плейлисты YouTube и Spotify загружаются пакетами по 20 шт.</blockquote>"
             ),
             "en": (
-                "<b>📖 MaxLoad Help & Guide</b>\n\n"
+                "<b><tg-emoji emoji-id='5226512880362332956'>📖</tg-emoji> HSM Arhiwator Help & Guide</b>\n\n"
                 "Send one link or paste multiple links in one message. The bot will automatically extract and deliver the media.\n\n"
                 "<blockquote expandable><b>📷 Instagram, Facebook & Threads</b>\n"
                 "• Download Posts, Reels, IGTV & Stories\n"
@@ -927,38 +927,38 @@ def help_message(bot_username: str | None = None) -> str:
                 "• Pinterest video and image Pins</blockquote>\n\n"
                 "<blockquote expandable><b>🎧 SoundCloud & 🟢 Spotify</b>\n"
                 "• High quality SoundCloud audio tracks\n"
-                "• Spotify track matching & audio download</blockquote>\n\n"
+                "• Spotify track & playlist audio download</blockquote>\n\n"
                 f"<blockquote expandable><b>⚡ Inline Mode</b>\n"
                 f"• Type <code>@{username} [link]</code> in any chat\n"
                 "• Instant preview and direct media sharing</blockquote>\n\n"
-                "<blockquote expandable><b>📦 Batch Downloading</b>\n"
+                "<blockquote expandable><b>📦 Batch & Playlist Downloading</b>\n"
                 "• Paste up to 6 links in a single message\n"
-                "• Delivered one by one to keep chat clean</blockquote>"
+                "• YouTube and Spotify playlists download automatically in batches of 20</blockquote>"
             ),
         }
     )
 
 
 def referral_message(bot_username: str, user_id: int, invited_count: int) -> str:
-    username = bot_username or "MaxLoadBot"
+    username = bot_username or "wideougratbot"
     ref_link = f"https://t.me/{username}?start=ref_{user_id}"
     return tr_text(
         {
             "tr": (
-                "<b>👥 Davet Programınız</b>\n\n"
-                "Arkadaşlarınızı MaxLoad kullanmaya davet edin! Kişisel davet bağlantınızı paylaşın:\n"
+                "<b><tg-emoji emoji-id='5436040291507247633'>🎉</tg-emoji> Davet Programınız</b>\n\n"
+                "Arkadaşlarınızı HSM Arhiwator kullanmaya davet edin! Kişisel davet bağlantınızı paylaşın:\n"
                 f"<code>{ref_link}</code>\n\n"
                 f"Davet edilen kullanıcılar: <b>{invited_count}</b>"
             ),
             "ru": (
-                "<b>👥 Ваша реферальная программа</b>\n\n"
-                "Приглашайте друзей в MaxLoad! Поделитесь своей персональной ссылкой:\n"
+                "<b><tg-emoji emoji-id='5436040291507247633'>🎉</tg-emoji> Ваша реферальная программа</b>\n\n"
+                "Приглашайте друзей в HSM Arhiwator! Поделитесь своей персональной ссылкой:\n"
                 f"<code>{ref_link}</code>\n\n"
                 f"Приглашено пользователей: <b>{invited_count}</b>"
             ),
             "en": (
-                "<b>👥 Your Referral Program</b>\n\n"
-                "Invite friends to use MaxLoad! Share your personal referral link:\n"
+                "<b><tg-emoji emoji-id='5436040291507247633'>🎉</tg-emoji> Your Referral Program</b>\n\n"
+                "Invite friends to use HSM Arhiwator! Share your personal referral link:\n"
                 f"<code>{ref_link}</code>\n\n"
                 f"Users invited: <b>{invited_count}</b>"
             ),
@@ -970,16 +970,16 @@ def batch_links_started(processed_total: int, detected_total: int | None = None)
     if detected_total is not None and detected_total > processed_total:
         return tr_text(
             {
-                "tr": f"{detected_total} desteklenen bağlantı bulundu. Sohbetin düzenli kalması için ilk {processed_total} tanesini sırayla işleyeceğim.",
-                "ru": f"Найдено {detected_total} поддерживаемых ссылок. Чтобы не засорять чат, обработаю первые {processed_total} по очереди.",
-                "en": f"Found {detected_total} supported links. I'll process the first {processed_total} one by one so the chat stays readable.",
+                "tr": f"<tg-emoji emoji-id='5431736674147114227'>📦</tg-emoji> {detected_total} desteklenen bağlantı bulundu. Sohbetin düzenli kalması için ilk {processed_total} tanesini sırayla işleyeceğim.",
+                "ru": f"<tg-emoji emoji-id='5431736674147114227'>📦</tg-emoji> Найдено {detected_total} поддерживаемых ссылок. Чтобы не засорять чат, обработаю первые {processed_total} по очереди.",
+                "en": f"<tg-emoji emoji-id='5431736674147114227'>📦</tg-emoji> Found {detected_total} supported links. I'll process the first {processed_total} one by one so the chat stays readable.",
             }
         )
     return tr_text(
         {
-            "tr": f"{processed_total} desteklenen bağlantı bulundu. Sohbetin düzenli kalması için sırayla işleyeceğim.",
-            "ru": f"Найдено {processed_total} поддерживаемых ссылок. Обработаю их по очереди, чтобы чат оставался чистым.",
-            "en": f"Found {processed_total} supported links. I'll process them one by one so the chat stays readable.",
+            "tr": f"<tg-emoji emoji-id='5431736674147114227'>📦</tg-emoji> {processed_total} desteklenen bağlantı bulundu. Sohbetin düzenli kalması için sırayla işleyeceğim.",
+            "ru": f"<tg-emoji emoji-id='5431736674147114227'>📦</tg-emoji> Найдено {processed_total} поддерживаемых ссылок. Обработаю их по очереди, чтобы чат оставался чистым.",
+            "en": f"<tg-emoji emoji-id='5431736674147114227'>📦</tg-emoji> Found {processed_total} supported links. I'll process them one by one so the chat stays readable.",
         }
     )
 
@@ -987,9 +987,9 @@ def batch_links_started(processed_total: int, detected_total: int | None = None)
 def batch_link_progress(current: int, total: int, service_name: str):
     return tr_text(
         {
-            "tr": f"Bağlantı işleniyor {current}/{total}: {service_name}...",
-            "ru": f"Обработка ссылки {current}/{total}: {service_name}...",
-            "en": f"Processing link {current}/{total}: {service_name}...",
+            "tr": f"<tg-emoji emoji-id='5451732530048802485'>⏳</tg-emoji> Bağlantı işleniyor {current}/{total}: {service_name}...",
+            "ru": f"<tg-emoji emoji-id='5451732530048802485'>⏳</tg-emoji> Обработка ссылки {current}/{total}: {service_name}...",
+            "en": f"<tg-emoji emoji-id='5451732530048802485'>⏳</tg-emoji> Processing link {current}/{total}: {service_name}...",
         }
     )
 
@@ -997,30 +997,32 @@ def batch_link_progress(current: int, total: int, service_name: str):
 def batch_links_finished(total: int):
     return tr_text(
         {
-            "tr": f"{total} bağlantı için toplu indirme tamamlandı.",
-            "ru": f"Пакетная обработка {total} ссылок завершена.",
-            "en": f"Finished batch processing for {total} links.",
+            "tr": f"<tg-emoji emoji-id='5427009714745517609'>✅</tg-emoji> {total} bağlantı için toplu indirme tamamlandı.",
+            "ru": f"<tg-emoji emoji-id='5427009714745517609'>✅</tg-emoji> Пакетная обработка {total} ссылок завершена.",
+            "en": f"<tg-emoji emoji-id='5427009714745517609'>✅</tg-emoji> Finished batch processing for {total} links.",
         }
     )
 
 
 def playlist_started(title: str, processed_total: int, detected_total: int | None = None, batch_size: int = 20):
     safe_title = _html.escape(str(title or "Playlist"))
+    folder_icon = "<tg-emoji emoji-id='5431721976769027887'>📂</tg-emoji>"
+    batch_icon = "<tg-emoji emoji-id='5431736674147114227'>📦</tg-emoji>"
     if processed_total > batch_size:
         total_waves = (processed_total + batch_size - 1) // batch_size
         return tr_text(
             {
                 "tr": (
-                    f"📂 <b>{safe_title}</b> oynatma listesi bulundu (<b>{processed_total}</b> medya).\n"
-                    f"📦 {batch_size}'şerli <b>{total_waves} paket</b> halinde otomatik indiriliyor..."
+                    f"{folder_icon} <b>{safe_title}</b> oynatma listesi bulundu (<b>{processed_total}</b> medya).\n"
+                    f"{batch_icon} {batch_size}'şerli <b>{total_waves} paket</b> halinde otomatik indiriliyor..."
                 ),
                 "ru": (
-                    f"📂 Найден плейлист <b>{safe_title}</b> (<b>{processed_total}</b> медиа).\n"
-                    f"📦 Автоматическая загрузка <b>{total_waves} пакетами</b> по {batch_size} шт..."
+                    f"{folder_icon} Найден плейлист <b>{safe_title}</b> (<b>{processed_total}</b> медиа).\n"
+                    f"{batch_icon} Автоматическая загрузка <b>{total_waves} пакетами</b> по {batch_size} шт..."
                 ),
                 "en": (
-                    f"📂 Found playlist <b>{safe_title}</b> (<b>{processed_total}</b> items).\n"
-                    f"📦 Automatically downloading in <b>{total_waves} batches</b> of {batch_size}..."
+                    f"{folder_icon} Found playlist <b>{safe_title}</b> (<b>{processed_total}</b> items).\n"
+                    f"{batch_icon} Automatically downloading in <b>{total_waves} batches</b> of {batch_size}..."
                 ),
             }
         )
@@ -1028,15 +1030,15 @@ def playlist_started(title: str, processed_total: int, detected_total: int | Non
         return tr_text(
             {
                 "tr": (
-                    f"📂 <b>{safe_title}</b> oynatma listesi bulundu ({detected_total} öğe).\n"
+                    f"{folder_icon} <b>{safe_title}</b> oynatma listesi bulundu ({detected_total} öğe).\n"
                     f"İlk <b>{processed_total}</b> medya sırayla indiriliyor..."
                 ),
                 "ru": (
-                    f"📂 Найден плейлист <b>{safe_title}</b> ({detected_total} элементов).\n"
+                    f"{folder_icon} Найден плейлист <b>{safe_title}</b> ({detected_total} элементов).\n"
                     f"Загружаю первые <b>{processed_total}</b> по очереди..."
                 ),
                 "en": (
-                    f"📂 Found playlist <b>{safe_title}</b> ({detected_total} items).\n"
+                    f"{folder_icon} Found playlist <b>{safe_title}</b> ({detected_total} items).\n"
                     f"Downloading the first <b>{processed_total}</b> items one by one..."
                 ),
             }
@@ -1044,15 +1046,15 @@ def playlist_started(title: str, processed_total: int, detected_total: int | Non
     return tr_text(
         {
             "tr": (
-                f"📂 <b>{safe_title}</b> oynatma listesi bulundu.\n"
+                f"{folder_icon} <b>{safe_title}</b> oynatma listesi bulundu.\n"
                 f"Toplam <b>{processed_total}</b> medya sırayla hazırlanıyor..."
             ),
             "ru": (
-                f"📂 Найден плейлист <b>{safe_title}</b>.\n"
+                f"{folder_icon} Найден плейлист <b>{safe_title}</b>.\n"
                 f"Подготавливаю <b>{processed_total}</b> медиа по очереди..."
             ),
             "en": (
-                f"📂 Found playlist <b>{safe_title}</b>.\n"
+                f"{folder_icon} Found playlist <b>{safe_title}</b>.\n"
                 f"Preparing <b>{processed_total}</b> items one by one..."
             ),
         }
@@ -1060,31 +1062,33 @@ def playlist_started(title: str, processed_total: int, detected_total: int | Non
 
 
 def playlist_item_progress(current: int, total: int, item_title: str | None = None, batch_size: int = 20):
+    hourglass_icon = "<tg-emoji emoji-id='5451732530048802485'>⏳</tg-emoji>"
+    batch_icon = "<tg-emoji emoji-id='5431736674147114227'>📦</tg-emoji>"
     wave_prefix = ""
     if total > batch_size:
         current_wave = ((current - 1) // batch_size) + 1
         total_waves = (total + batch_size - 1) // batch_size
         wave_prefix = tr_text(
             {
-                "tr": f"📦 Paket {current_wave}/{total_waves} • ",
-                "ru": f"📦 Пакет {current_wave}/{total_waves} • ",
-                "en": f"📦 Batch {current_wave}/{total_waves} • ",
+                "tr": f"{batch_icon} Paket {current_wave}/{total_waves} • ",
+                "ru": f"{batch_icon} Пакет {current_wave}/{total_waves} • ",
+                "en": f"{batch_icon} Batch {current_wave}/{total_waves} • ",
             }
         )
     if item_title:
         safe_item = _html.escape(str(item_title))
         return tr_text(
             {
-                "tr": f"⏳ {wave_prefix}Öğe işleniyor ({current}/{total}): <b>{safe_item}</b>",
-                "ru": f"⏳ {wave_prefix}Обработка ({current}/{total}): <b>{safe_item}</b>",
-                "en": f"⏳ {wave_prefix}Processing ({current}/{total}): <b>{safe_item}</b>",
+                "tr": f"{hourglass_icon} {wave_prefix}Öğe işleniyor ({current}/{total}): <b>{safe_item}</b>",
+                "ru": f"{hourglass_icon} {wave_prefix}Обработка ({current}/{total}): <b>{safe_item}</b>",
+                "en": f"{hourglass_icon} {wave_prefix}Processing ({current}/{total}): <b>{safe_item}</b>",
             }
         )
     return tr_text(
         {
-            "tr": f"⏳ {wave_prefix}Liste öğesi işleniyor ({current}/{total})...",
-            "ru": f"⏳ {wave_prefix}Обработка элемента плейлиста ({current}/{total})...",
-            "en": f"⏳ {wave_prefix}Processing playlist item ({current}/{total})...",
+            "tr": f"{hourglass_icon} {wave_prefix}Liste öğesi işleniyor ({current}/{total})...",
+            "ru": f"{hourglass_icon} {wave_prefix}Обработка элемента плейлиста ({current}/{total})...",
+            "en": f"{hourglass_icon} {wave_prefix}Processing playlist item ({current}/{total})...",
         }
     )
 
@@ -1096,18 +1100,19 @@ def playlist_wave_pause(
     next_end: int,
     total: int,
 ):
+    pause_icon = "<tg-emoji emoji-id='5451646226975955576'>⏸</tg-emoji>"
     return tr_text(
         {
             "tr": (
-                f"⏸ <b>{completed_wave}/{total_waves}. paket</b> tamamlandı.\n"
+                f"{pause_icon} <b>{completed_wave}/{total_waves}. paket</b> tamamlandı.\n"
                 f"Sonraki pakete (<b>{next_start}–{next_end} / {total}</b>) geçiliyor..."
             ),
             "ru": (
-                f"⏸ <b>Пакет {completed_wave}/{total_waves}</b> завершён.\n"
+                f"{pause_icon} <b>Пакет {completed_wave}/{total_waves}</b> завершён.\n"
                 f"Перехожу к следующему пакету (<b>{next_start}–{next_end} / {total}</b>)..."
             ),
             "en": (
-                f"⏸ <b>Batch {completed_wave}/{total_waves}</b> finished.\n"
+                f"{pause_icon} <b>Batch {completed_wave}/{total_waves}</b> finished.\n"
                 f"Moving to next batch (<b>{next_start}–{next_end} / {total}</b>)..."
             ),
         }
@@ -1145,41 +1150,45 @@ def playlist_stop_unauthorized():
 
 
 def playlist_stopped(delivered_total: int, processed_total: int):
+    stop_icon = "<tg-emoji emoji-id='5465665476971471368'>⏹</tg-emoji>"
     return tr_text(
         {
-            "tr": f"⏹ Oynatma listesi indirmesi durduruldu ({delivered_total}/{processed_total} medya teslim edildi).",
-            "ru": f"⏹ Загрузка плейлиста остановлена (доставлено {delivered_total} из {processed_total}).",
-            "en": f"⏹ Playlist download stopped ({delivered_total}/{processed_total} items delivered).",
+            "tr": f"{stop_icon} Oynatma listesi indirmesi durduruldu ({delivered_total}/{processed_total} medya teslim edildi).",
+            "ru": f"{stop_icon} Загрузка плейлиста остановлена (доставлено {delivered_total} из {processed_total}).",
+            "en": f"{stop_icon} Playlist download stopped ({delivered_total}/{processed_total} items delivered).",
         }
     )
 
 
 def playlist_finished(delivered_total: int, processed_total: int):
+    check_icon = "<tg-emoji emoji-id='5427009714745517609'>✅</tg-emoji>"
     return tr_text(
         {
-            "tr": f"✅ Oynatma listesi tamamlandı ({delivered_total}/{processed_total} medya teslim edildi).",
-            "ru": f"✅ Загрузка плейлиста завершена (доставлено {delivered_total} из {processed_total}).",
-            "en": f"✅ Playlist download finished ({delivered_total}/{processed_total} items delivered).",
+            "tr": f"{check_icon} Oynatma listesi tamamlandı ({delivered_total}/{processed_total} medya teslim edildi).",
+            "ru": f"{check_icon} Загрузка плейлиста завершена (доставлено {delivered_total} из {processed_total}).",
+            "en": f"{check_icon} Playlist download finished ({delivered_total}/{processed_total} items delivered).",
         }
     )
 
 
 def playlist_empty():
+    warn_icon = "<tg-emoji emoji-id='5467928559664242360'>⚠️</tg-emoji>"
     return tr_text(
         {
-            "tr": "Bu oynatma listesinde indirilebilir medya bulunamadı veya liste gizli.",
-            "ru": "В этом плейлисте не найдено доступных медиа или он является приватным.",
-            "en": "No downloadable media found in this playlist, or the playlist is private.",
+            "tr": f"{warn_icon} Bu oynatma listesinde indirilebilir medya bulunamadı veya liste gizli.",
+            "ru": f"{warn_icon} В этом плейлисте не найдено доступных медиа или он является приватным.",
+            "en": f"{warn_icon} No downloadable media found in this playlist, or the playlist is private.",
         }
     )
 
 
 def timeout_error():
+    timer_icon = "<tg-emoji emoji-id='5451646226975955576'>⌛️</tg-emoji>"
     return tr_text(
         {
-            "tr": "İstek zaman aşımına uğradı. Kaynak şu anda yavaş olabilir. Lütfen daha sonra tekrar deneyin.",
-            "ru": "Время ожидания истекло. Источник сейчас может отвечать медленно. Пожалуйста, попробуйте позже.",
-            "en": "Request timed out. The source may be slow right now. Please try again later.",
+            "tr": f"{timer_icon} İstek zaman aşımına uğradı. Kaynak şu anda yavaş olabilir. Lütfen daha sonra tekrar deneyin.",
+            "ru": f"{timer_icon} Время ожидания истекло. Источник сейчас может отвечать медленно. Пожалуйста, попробуйте позже.",
+            "en": f"{timer_icon} Request timed out. The source may be slow right now. Please try again later.",
         }
     )
 
@@ -1207,31 +1216,34 @@ def something_went_wrong():
 
 
 def video_too_large():
+    warn_icon = "<tg-emoji emoji-id='5467928559664242360'>⚠️</tg-emoji>"
     return tr_text(
         {
-            "tr": "Video Telegram sınırları için çok büyük. Daha kısa bir video veya varsa MP3/ses seçeneğini deneyin.",
-            "ru": "Видео слишком большое для ограничений Telegram. Попробуйте ролик покороче или скачайте только аудио (MP3).",
-            "en": "The video is too large for Telegram. Try a shorter video or an MP3/audio option if available.",
+            "tr": f"{warn_icon} Video Telegram sınırları için çok büyük. Daha kısa bir video veya varsa MP3/ses seçeneğini deneyin.",
+            "ru": f"{warn_icon} Видео слишком большое для ограничений Telegram. Попробуйте ролик покороче или скачайте только аудио (MP3).",
+            "en": f"{warn_icon} The video is too large for Telegram. Try a shorter video or an MP3/audio option if available.",
         }
     )
 
 
 def audio_too_large():
+    warn_icon = "<tg-emoji emoji-id='5467928559664242360'>⚠️</tg-emoji>"
     return tr_text(
         {
-            "tr": "Ses dosyası Telegram sınırları için çok büyük. Daha kısa bir parça veya başka bir kaynak deneyin.",
-            "ru": "Аудиофайл слишком большой для Telegram. Попробуйте трек покороче или другой источник.",
-            "en": "The audio is too large for Telegram. Try a shorter track or another source link.",
+            "tr": f"{warn_icon} Ses dosyası Telegram sınırları için çok büyük. Daha kısa bir parça veya başka bir kaynak deneyin.",
+            "ru": f"{warn_icon} Аудиофайл слишком большой для Telegram. Попробуйте трек покороче или другой источник.",
+            "en": f"{warn_icon} The audio is too large for Telegram. Try a shorter track or another source link.",
         }
     )
 
 
 def nothing_found():
+    search_icon = "<tg-emoji emoji-id='5188217332748527444'>🔍</tg-emoji>"
     return tr_text(
         {
-            "tr": "Medya bulunamadı. Bağlantının herkese açık olduğundan, süresinin dolmadığından ve doğrudan bir gönderiye işaret ettiğinden emin olun.",
-            "ru": "Медиа не найдено. Проверьте, что ссылка публичная, не устарела и ведёт напрямую на пост или видео.",
-            "en": "No media found. Check that the link is public, not expired, and points directly to a post or video.",
+            "tr": f"{search_icon} Medya bulunamadı. Bağlantının herkese açık olduğundan, süresinin dolmadığından ve doğrudan bir gönderiye işaret ettiğinden emin olun.",
+            "ru": f"{search_icon} Медиа не найдено. Проверьте, что ссылка публичная, не устарела и ведёт напрямую на пост или видео.",
+            "en": f"{search_icon} No media found. Check that the link is public, not expired, and points directly to a post or video.",
         }
     )
 
@@ -1240,37 +1252,37 @@ def guest_help_message(bot_username: str) -> str:
     return tr_text(
         {
             "tr": (
-                "👋 <b>MaxLoad — Misafir Modu</b>\n\n"
+                "<tg-emoji emoji-id='5472055112702629499'>👋</tg-emoji> <b>HSM Arhiwator — Misafir Modu</b>\n\n"
                 "Bu sohbette botu etiketlediniz! Medya indirmek için beni desteklenen bir platform bağlantısıyla etiketleyin:\n\n"
                 "• <b>TikTok</b> (videolar, fotoğraflar)\n"
                 "• <b>Instagram, Facebook & Threads</b> (reels, fotoğraflar)\n"
-                "• <b>YouTube</b> (videolar, müzik)\n"
+                "• <b>YouTube</b> (videolar, müzik, oynatma listeleri)\n"
                 "• <b>Twitter / X</b> (videolar, gifler)\n"
-                "• <b>SoundCloud & Spotify</b> (müzik)\n"
+                "• <b>SoundCloud & Spotify</b> (müzik, oynatma listeleri)\n"
                 "• <b>Pinterest</b> (pinler, videolar)\n\n"
-                "<i>💡 İpucu: Tüm özellikler ve ayarlar için beni bu gruba ekleyin veya @{bot_username} ile doğrudan sohbet açın!</i>"
+                "<i><tg-emoji emoji-id='5472146462362048818'>💡</tg-emoji> İpucu: Tüm özellikler ve ayarlar için beni bu gruba ekleyin veya @{bot_username} ile doğrudan sohbet açın!</i>"
             ),
             "ru": (
-                "👋 <b>MaxLoad — Гостевой режим</b>\n\n"
+                "<tg-emoji emoji-id='5472055112702629499'>👋</tg-emoji> <b>HSM Arhiwator — Гостевой режим</b>\n\n"
                 "Вы вызвали бота в этом чате! Чтобы скачать медиа, упомяните меня со ссылкой с любой поддерживаемой платформы:\n\n"
                 "• <b>TikTok</b> (видео, фото)\n"
                 "• <b>Instagram, Facebook и Threads</b> (reels, фото)\n"
-                "• <b>YouTube</b> (видео, музыка)\n"
+                "• <b>YouTube</b> (видео, музыка, плейлисты)\n"
                 "• <b>Twitter / X</b> (видео, gif)\n"
-                "• <b>SoundCloud и Spotify</b> (музыка)\n"
+                "• <b>SoundCloud и Spotify</b> (музыка, плейлисты)\n"
                 "• <b>Pinterest</b> (пины, видео)\n\n"
-                "<i>💡 Совет: добавьте меня в эту группу или откройте личный чат с @{bot_username} для доступа ко всем функциям и настройкам!</i>"
+                "<i><tg-emoji emoji-id='5472146462362048818'>💡</tg-emoji> Совет: добавьте меня в эту группу или откройте личный чат с @{bot_username} для доступа ко всем функциям и настройкам!</i>"
             ),
             "en": (
-                "👋 <b>MaxLoad — Guest Mode</b>\n\n"
+                "<tg-emoji emoji-id='5472055112702629499'>👋</tg-emoji> <b>HSM Arhiwator — Guest Mode</b>\n\n"
                 "You summoned the bot in this chat! To download media, mention me with a link from any supported platform:\n\n"
                 "• <b>TikTok</b> (videos, photos)\n"
                 "• <b>Instagram, Facebook & Threads</b> (reels, photos)\n"
-                "• <b>YouTube</b> (videos, music)\n"
+                "• <b>YouTube</b> (videos, music, playlists)\n"
                 "• <b>Twitter / X</b> (videos, gifs)\n"
-                "• <b>SoundCloud & Spotify</b> (music)\n"
+                "• <b>SoundCloud & Spotify</b> (music, playlists)\n"
                 "• <b>Pinterest</b> (pins, videos)\n\n"
-                "<i>💡 Tip: Add me to this group or open a direct chat with @{bot_username} for full features and settings!</i>"
+                "<i><tg-emoji emoji-id='5472146462362048818'>💡</tg-emoji> Tip: Add me to this group or open a direct chat with @{bot_username} for full features and settings!</i>"
             ),
         }
     ).format(bot_username=bot_username)
@@ -1280,15 +1292,15 @@ def guest_downloading_status(service_name: str) -> str:
     return tr_text(
         {
             "tr": (
-                "⏳ <b>{service_name} medyası hazırlanıyor...</b>\n"
+                "<tg-emoji emoji-id='5451732530048802485'>⏳</tg-emoji> <b>{service_name} medyası hazırlanıyor...</b>\n"
                 "Medya işlenirken lütfen bir saniye bekleyin."
             ),
             "ru": (
-                "⏳ <b>Медиа {service_name} подготавливается...</b>\n"
+                "<tg-emoji emoji-id='5451732530048802485'>⏳</tg-emoji> <b>Медиа {service_name} подготавливается...</b>\n"
                 "Пожалуйста, подождите немного, идёт обработка."
             ),
             "en": (
-                "⏳ <b>{service_name} media is being prepared...</b>\n"
+                "<tg-emoji emoji-id='5451732530048802485'>⏳</tg-emoji> <b>{service_name} media is being prepared...</b>\n"
                 "Please wait a moment while the media is processed."
             ),
         }
@@ -1299,15 +1311,15 @@ def guest_unsupported_link() -> str:
     return tr_text(
         {
             "tr": (
-                "Etiketlemenizde desteklenen bir medya bağlantısı bulunamadı. "
+                "<tg-emoji emoji-id='5467928559664242360'>⚠️</tg-emoji> Etiketlemenizde desteklenen bir medya bağlantısı bulunamadı. "
                 "Lütfen TikTok, Instagram, Facebook, YouTube, X, SoundCloud, Spotify veya Pinterest bağlantısı ekleyin."
             ),
             "ru": (
-                "В вашем сообщении не найдено поддерживаемой ссылки. "
+                "<tg-emoji emoji-id='5467928559664242360'>⚠️</tg-emoji> В вашем сообщении не найдено поддерживаемой ссылки. "
                 "Пожалуйста, добавьте ссылку из TikTok, Instagram, Facebook, YouTube, X, SoundCloud, Spotify или Pinterest."
             ),
             "en": (
-                "Sorry, no supported media link was found in your mention. "
+                "<tg-emoji emoji-id='5467928559664242360'>⚠️</tg-emoji> Sorry, no supported media link was found in your mention. "
                 "Please include a link from TikTok, Instagram, Facebook, YouTube, X, SoundCloud, Spotify, or Pinterest."
             ),
         }
