@@ -376,7 +376,7 @@ async def _get_embed_collection(
     }
 
 
-async def get_spotify_playlist(url: str, max_items: int = 20) -> dict[str, Any]:
+async def get_spotify_playlist(url: str, max_items: int = 500) -> dict[str, Any]:
     parsed = parse_spotify_url(url)
     if not parsed:
         raise SpotifyError("Invalid Spotify URL.")
@@ -423,9 +423,27 @@ async def get_spotify_playlist(url: str, max_items: int = 20) -> dict[str, Any]:
         images = body.get("images") or []
         cover_url = images[0].get("url") if images and isinstance(images[0], dict) else None
         tracks_container = body.get("tracks") or {}
-        raw_items = tracks_container.get("items") if isinstance(tracks_container, dict) else []
-        if not isinstance(raw_items, list) or not raw_items:
+        raw_items = list(tracks_container.get("items") or []) if isinstance(tracks_container, dict) else []
+        if not raw_items:
             return await _get_embed_collection(session, kind, spotify_id, limit)
+
+        next_url = tracks_container.get("next") if isinstance(tracks_container, dict) else None
+        while isinstance(next_url, str) and next_url and len(raw_items) < limit:
+            try:
+                async with session.get(
+                    next_url,
+                    headers={"Authorization": f"Bearer {token}"},
+                ) as next_resp:
+                    if next_resp.status >= 400:
+                        break
+                    next_body = await _read_json_response(next_resp, f"loading {kind} page")
+                    page_items = next_body.get("items")
+                    if not isinstance(page_items, list) or not page_items:
+                        break
+                    raw_items.extend(page_items)
+                    next_url = next_body.get("next")
+            except (aiohttp.ClientError, asyncio.TimeoutError, SpotifyError):
+                break
 
         tracks: list[dict[str, Any]] = []
         album_release_date = body.get("release_date") if kind == "album" else None
