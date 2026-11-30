@@ -48,6 +48,14 @@ def test_extract_spotify_link_strips_tracking_query():
         "spotify",
         "https://open.spotify.com/track/abc123",
     )
+    assert extract_supported_link("https://open.spotify.com/intl-tr/playlist/37i9dQZF1DXcBWIGoYBM5M?si=demo") == (
+        "spotify",
+        "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M",
+    )
+    assert extract_supported_link("https://open.spotify.com/album/4aawyAB9vmqN3uQ7FjRGTy?si=demo") == (
+        "spotify",
+        "https://open.spotify.com/album/4aawyAB9vmqN3uQ7FjRGTy",
+    )
 
 
 def test_extract_supported_links_canonicalizes_tracking_query_params():

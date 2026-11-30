@@ -51,12 +51,6 @@ async def claim_message_request(
         except TelegramBadRequest:
             pass
         return None
-    if status == "recent":
-        try:
-            await message.reply(bm.duplicate_link_recently_processed())
-        except TelegramBadRequest:
-            pass
-        return None
     return MessageRequestLease(
         user_id=message.from_user.id,
         chat_id=chat_id,

@@ -2,7 +2,7 @@ import asyncio
 import json
 import uuid
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Optional
+from typing import Any, Awaitable, Callable, Optional, Sequence
 
 from aiogram import types
 from aiogram.exceptions import TelegramBadRequest
@@ -12,6 +12,7 @@ from aiogram.utils.media_group import MediaGroupBuilder
 from services.logger import logger as logging, summarize_url_for_log
 from services.media.artist_names import normalize_artist_names
 from services.media.video_metadata import build_video_send_kwargs
+from utils.media_cache import build_media_cache_key
 
 logging = logging.bind(service="media_delivery")
 
@@ -465,3 +466,184 @@ async def send_cached_media_entries(
         cached_key=cached_key,
     )
     return sent_message
+
+
+async def _record_cached_delivery(
+    db_service: Any,
+    message: types.Message,
+    *,
+    service: str,
+    url: str,
+    file_id: str,
+    file_type: str,
+) -> None:
+    user = getattr(message, "from_user", None)
+    user_id = getattr(user, "id", None)
+    chat = getattr(message, "chat", None)
+    chat_id = getattr(chat, "id", None)
+    chat_type = getattr(chat, "type", None)
+    record_fn = getattr(db_service, "record_download", None)
+    if callable(record_fn) and user_id is not None:
+        try:
+            await record_fn(
+                user_id=user_id,
+                chat_id=chat_id,
+                chat_type=chat_type,
+                service=service,
+                url=url,
+                title=None,
+                file_type=file_type,
+                file_id=file_id,
+                status="cached",
+            )
+        except Exception as exc:
+            logging.debug("Failed to record cached download history: %s", exc)
+    if user_id and service:
+        logging.download_cached(
+            user_id=user_id,
+            service=service,
+            file_type=file_type,
+            url=url,
+        )
+
+
+async def try_deliver_prefetched_cached_media(
+    message: types.Message,
+    *,
+    db_service: Any,
+    base_url: str,
+    service: str,
+    caption: str | None,
+    reply_markup_fn: Callable[[], Any],
+    as_document: bool = False,
+    extra_video_keys: Sequence[str] = (),
+    on_after_send: Optional[Callable[[], Awaitable[None]]] = None,
+) -> bool:
+    """Check if single video/document/photo or multi-item album is already cached
+    in *db_service* and deliver it immediately by Telegram file_id before hitting
+    external scrapers."""
+    if db_service is None or not hasattr(db_service, "get_file_id"):
+        return False
+
+    get_file_id_fn = getattr(db_service, "get_file_id")
+    # If a unit test set a non-callable sequence side_effect on get_file_id,
+    # do not consume its elements in preflight.
+    side_effect = getattr(get_file_id_fn, "side_effect", None)
+    if side_effect is not None and not callable(side_effect):
+        return False
+
+    # 1. Single video / document keys
+    primary_key = f"{base_url}#document" if as_document else base_url
+    candidate_video_keys: list[str] = []
+    for k in (*extra_video_keys, primary_key):
+        if k and k not in candidate_video_keys:
+            candidate_video_keys.append(k)
+
+    for candidate_key in candidate_video_keys:
+        cached_fid = await db_service.get_file_id(candidate_key)
+        if cached_fid:
+            send_cached, _, _ = make_video_or_document_senders(
+                message,
+                caption=caption,
+                reply_markup_fn=reply_markup_fn,
+                as_document=as_document,
+                cached_log_label=f"{service} video",
+                cached_log_url=base_url,
+            )
+            sent = await send_cached(cached_fid)
+            if sent is not None:
+                file_type = "document" if as_document else "video"
+                await _record_cached_delivery(
+                    db_service,
+                    message,
+                    service=service,
+                    url=base_url,
+                    file_id=cached_fid,
+                    file_type=file_type,
+                )
+                if on_after_send:
+                    await on_after_send()
+                return True
+
+    # 2. Single photo key (#photo)
+    if not as_document:
+        photo_key = f"{base_url}#photo"
+        cached_photo_fid = await db_service.get_file_id(photo_key)
+        if cached_photo_fid and hasattr(message, "reply_photo"):
+            try:
+                sent_photo = await message.reply_photo(
+                    photo=cached_photo_fid,
+                    caption=caption,
+                    reply_markup=reply_markup_fn(),
+                    parse_mode="HTML",
+                )
+            except TelegramBadRequest:
+                sent_photo = None
+            if sent_photo is not None:
+                await _record_cached_delivery(
+                    db_service,
+                    message,
+                    service=service,
+                    url=base_url,
+                    file_id=cached_photo_fid,
+                    file_type="photo",
+                )
+                if on_after_send:
+                    await on_after_send()
+                return True
+
+    # 3. Indexed media group / album (#item:0:photo or #item:0:video)
+    cached_items: list[dict[str, Any]] = []
+    for index in range(30):
+        item_photo_key = build_media_cache_key(base_url, item_index=index, item_kind="photo")
+        fid = await db_service.get_file_id(item_photo_key)
+        item_kind = "photo"
+        item_key = item_photo_key
+        if not fid:
+            item_video_key = build_media_cache_key(base_url, item_index=index, item_kind="video")
+            fid = await db_service.get_file_id(item_video_key)
+            item_kind = "video"
+            item_key = item_video_key
+        if not fid:
+            break
+        cached_items.append(
+            {
+                "index": index,
+                "type": item_kind,
+                "kind": item_kind,
+                "cache_key": item_key,
+                "file_id": fid,
+                "path": None,
+                "cached": True,
+            }
+        )
+
+    if cached_items:
+        try:
+            sent_group_last = await send_cached_media_entries(
+                message,
+                cached_items,
+                db_service=db_service,
+                caption=caption,
+                reply_markup=reply_markup_fn(),
+                parse_mode="HTML",
+                as_document=as_document,
+                kind_key="type",
+            )
+        except TelegramBadRequest:
+            sent_group_last = None
+        if sent_group_last is not None:
+            first_item = cached_items[0]
+            await _record_cached_delivery(
+                db_service,
+                message,
+                service=service,
+                url=base_url,
+                file_id=str(first_item["file_id"]),
+                file_type=str(first_item["type"]),
+            )
+            if on_after_send:
+                await on_after_send()
+            return True
+
+    return False

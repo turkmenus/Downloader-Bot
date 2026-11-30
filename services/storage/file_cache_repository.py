@@ -1,4 +1,5 @@
 import time
+from typing import Any
 
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -6,6 +7,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from services.logger import logger as logging
 from services.storage.models import DownloadedFile
+from utils.media_cache import build_cache_key_aliases, extract_twitter_status_id
 
 logging = logging.bind(service="db_files")
 
@@ -63,7 +65,10 @@ class FileCacheRepositoryMixin:
                 if stmt is not None:
                     await session.execute(stmt)
                 await session.commit()
-                self._file_cache[url] = (time.monotonic(), file_id)
+                now = time.monotonic()
+                self._file_cache[url] = (now, file_id)
+                for alias in build_cache_key_aliases(url):
+                    self._file_cache[alias] = (now, file_id)
             except Exception as exc:
                 logging.error("Error in add_file: %s", exc)
                 await session.rollback()
@@ -71,26 +76,48 @@ class FileCacheRepositoryMixin:
     async def get_file_id(self, url: str) -> str | None:
         now = time.monotonic()
         self._prune_local_caches(now)
-        cached = self._file_cache.get(url)
-        if cached:
-            ttl_seconds = (
-                self._file_cache_hit_ttl_seconds
-                if cached[1] is not None
-                else self._file_cache_miss_ttl_seconds
-            )
-            if ttl_seconds is None or now - cached[0] <= ttl_seconds:
-                if cached[1] is not None:
+        aliases = build_cache_key_aliases(url) or [url]
+
+        for candidate in aliases:
+            cached = self._file_cache.get(candidate)
+            if cached and cached[1] is not None:
+                ttl_seconds = self._file_cache_hit_ttl_seconds
+                if ttl_seconds is None or now - cached[0] <= ttl_seconds:
                     self._file_cache_hits = getattr(self, "_file_cache_hits", 0) + 1
-                else:
-                    self._file_cache_misses = getattr(self, "_file_cache_misses", 0) + 1
-                return cached[1]
+                    return cached[1]
+
+        cached = self._file_cache.get(url)
+        if cached and cached[1] is None:
+            ttl_seconds = self._file_cache_miss_ttl_seconds
+            if ttl_seconds is None or now - cached[0] <= ttl_seconds:
+                self._file_cache_misses = getattr(self, "_file_cache_misses", 0) + 1
+                return None
 
         async with self.SessionLocal() as session:
             try:
-                result = await session.execute(select(DownloadedFile.file_id).where(DownloadedFile.url == url))
+                if len(aliases) == 1:
+                    stmt = select(DownloadedFile.file_id).where(DownloadedFile.url == url)
+                else:
+                    stmt = select(DownloadedFile.file_id).where(DownloadedFile.url.in_(aliases)).limit(1)
+                result = await session.execute(stmt)
                 file_id = result.scalar()
+
+                if file_id is None:
+                    tw_parsed = extract_twitter_status_id(url)
+                    if tw_parsed:
+                        tweet_id, suffix = tw_parsed
+                        tw_stmt = (
+                            select(DownloadedFile.file_id)
+                            .where(DownloadedFile.url.like(f"%/status/{tweet_id}{suffix}"))
+                            .limit(1)
+                        )
+                        tw_result = await session.execute(tw_stmt)
+                        file_id = tw_result.scalar()
+
                 self._file_cache[url] = (now, file_id)
                 if file_id is not None:
+                    for alias in aliases:
+                        self._file_cache[alias] = (now, file_id)
                     self._file_cache_hits = getattr(self, "_file_cache_hits", 0) + 1
                 else:
                     self._file_cache_misses = getattr(self, "_file_cache_misses", 0) + 1

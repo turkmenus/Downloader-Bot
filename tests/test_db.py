@@ -290,6 +290,25 @@ async def test_downloaded_files_cache(database):
 
 
 @pytest.mark.asyncio
+async def test_downloaded_files_cache_resolves_cross_format_aliases(database):
+    # YouTube watch URL stored -> queried via youtu.be short link and shorts link
+    await database.add_file("https://www.youtube.com/watch?v=HLX7TCAGaP0", "yt-fid-1", "video")
+    database._file_cache.clear()
+    assert await database.get_file_id("https://youtu.be/HLX7TCAGaP0") == "yt-fid-1"
+    assert await database.get_file_id("https://www.youtube.com/shorts/HLX7TCAGaP0") == "yt-fid-1"
+
+    # Instagram /reels/ stored -> queried via /reel/ with trailing slash
+    await database.add_file("https://www.instagram.com/reels/Df1kcJECk-u", "ig-fid-1", "video")
+    database._file_cache.clear()
+    assert await database.get_file_id("https://www.instagram.com/reel/Df1kcJECk-u/") == "ig-fid-1"
+
+    # Twitter stored under twitter.com/User/status/ID -> queried via x.com/i/status/ID
+    await database.add_file("https://twitter.com/mimarioncesonra/status/2127086602941837636", "tw-fid-1", "video")
+    database._file_cache.clear()
+    assert await database.get_file_id("https://x.com/i/status/2127086602941837636") == "tw-fid-1"
+
+
+@pytest.mark.asyncio
 async def test_delete_user_removes_settings_before_user(monkeypatch):
     database = db_module.DataBase("postgresql://user:pass@localhost/testdb")
     session = SimpleNamespace(execute=AsyncMock())

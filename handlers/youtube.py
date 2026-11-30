@@ -8,7 +8,7 @@ from yt_dlp import YoutubeDL
 
 import keyboards as kb
 import messages as bm
-from config import OUTPUT_DIR, CHANNEL_ID, MAX_FILE_SIZE
+from config import OUTPUT_DIR, CHANNEL_ID, MAX_FILE_SIZE, PLAYLIST_MAX_ITEMS
 from handlers.deps import build_handler_dependencies
 from handlers.request_dedupe import claim_message_request
 from handlers.youtube_inline import (
@@ -61,7 +61,7 @@ from utils.download_manager import (
     DownloadTooLargeError,
     DownloadMetrics,
 )
-from utils.media_cache import build_media_cache_key
+from utils.media_cache import build_media_cache_key, extract_youtube_video_id
 from services.platforms import youtube_media as youtube_platform
 
 logging = logging.bind(service="youtube")
@@ -101,6 +101,7 @@ get_video_stream = youtube_platform.get_video_stream
 get_audio_stream = youtube_platform.get_audio_stream
 get_audio_artist = youtube_platform.get_audio_artist
 _is_manifest_stream = youtube_platform.is_manifest_stream
+is_youtube_playlist_url = youtube_platform.is_youtube_playlist_url
 
 
 class YouTubeMediaService(youtube_platform.YouTubeMediaService):
@@ -191,6 +192,10 @@ def get_youtube_video(url):
     return youtube_media_service.get_youtube_video(url)
 
 
+def get_youtube_playlist(url: str, max_items: int = PLAYLIST_MAX_ITEMS):
+    return youtube_media_service.get_youtube_playlist(url, max_items=max_items)
+
+
 def search_youtube_track(query: str):
     return youtube_media_service.search_youtube_track(query)
 
@@ -198,6 +203,13 @@ def search_youtube_track(query: str):
 async def _get_youtube_video_with_timeout(url: str):
     return await asyncio.wait_for(
         asyncio.to_thread(get_youtube_video, url),
+        timeout=YOUTUBE_INFO_TIMEOUT_SECONDS,
+    )
+
+
+async def _get_youtube_playlist_with_timeout(url: str, max_items: int = PLAYLIST_MAX_ITEMS):
+    return await asyncio.wait_for(
+        asyncio.to_thread(get_youtube_playlist, url, max_items),
         timeout=YOUTUBE_INFO_TIMEOUT_SECONDS,
     )
 
@@ -261,14 +273,24 @@ async def _download_youtube_media(
     F.text.regexp(YOUTUBE_VIDEO_URL_REGEX, mode="search")
     | F.caption.regexp(YOUTUBE_VIDEO_URL_REGEX, mode="search")
 )
-async def download_video(message: types.Message, direct_url: Optional[str] = None):
+async def download_video(
+    message: types.Message,
+    direct_url: Optional[str] = None,
+    *,
+    suppress_delete: bool = False,
+    skip_dedupe: bool = False,
+    title_hint: Optional[str] = None,
+):
     url = direct_url or _extract_youtube_url(
         get_message_text(message), YOUTUBE_VIDEO_URL_REGEX
     )
     if not url:
         return
+    if not skip_dedupe and is_youtube_playlist_url(url):
+        await download_playlist(message, direct_url=url, as_audio="music.youtube." in url.lower())
+        return
     business_id = message.business_connection_id
-    if await should_skip_duplicate_business_message(
+    if not skip_dedupe and await should_skip_duplicate_business_message(
         message, bot, service_name="YouTube video", logger=logging
     ):
         await update_info(message)
@@ -289,22 +311,87 @@ async def download_video(message: types.Message, direct_url: Optional[str] = Non
     request_lease = None
     show_service_status = business_id is None
     try:
-        request_lease = await claim_message_request(message, service="youtube", url=url)
-        if request_lease is None:
-            return
-        await react_to_message(message, "👾", business_id=business_id)
-        if show_service_status:
-            status_message = await message.answer(bm.downloading_video_status())
+        if not skip_dedupe:
+            request_lease = await claim_message_request(message, service="youtube", url=url)
+            if request_lease is None:
+                return
+            await react_to_message(message, "👾", business_id=business_id)
 
         user_settings = await load_user_settings(db, message)
         user_captions = user_settings["captions"]
         bot_url = await get_bot_url(bot)
+        as_document = user_settings.get("as_document") == "on"
+        cache_file_type = "document" if as_document else "video"
+
+        # Fast-path: check if this YouTube video is already cached by file_id BEFORE calling yt-dlp
+        pre_vid = extract_youtube_video_id(url)
+        canonical_pre_url = f"https://www.youtube.com/watch?v={pre_vid}" if pre_vid else url
+        pre_cache_key = f"{canonical_pre_url}#document" if as_document else canonical_pre_url
+        pre_cached_file_id = await db.get_file_id(pre_cache_key)
+
+        if pre_cached_file_id:
+            audio_cb = f"audio:youtube:{pre_vid}" if pre_vid else None
+
+            def _pre_reply_markup():
+                return kb.return_video_info_keyboard(
+                    views=None,
+                    likes=None,
+                    comments=None,
+                    shares=None,
+                    music_play_url=None,
+                    video_url=canonical_pre_url,
+                    user_settings=user_settings,
+                    audio_callback_data=audio_cb,
+                )
+
+            _pre_send_cached, _, _ = make_video_or_document_senders(
+                message,
+                caption=bm.captions(user_captions, title_hint, bot_url),
+                reply_markup_fn=_pre_reply_markup,
+                as_document=as_document,
+                cached_log_label="YouTube video",
+                cached_log_url=canonical_pre_url,
+            )
+            await send_chat_action_if_needed(bot, message.chat.id, "upload_video", business_id)
+            sent_cached = await _pre_send_cached(pre_cached_file_id)
+            if sent_cached is not None:
+                if request_lease is not None:
+                    request_lease.mark_success()
+                record_fn = getattr(db, "record_download", None)
+                if callable(record_fn) and message.from_user:
+                    try:
+                        await record_fn(
+                            user_id=message.from_user.id,
+                            chat_id=message.chat.id,
+                            chat_type=getattr(message.chat, "type", None),
+                            service="youtube",
+                            url=canonical_pre_url,
+                            title=title_hint,
+                            file_type=cache_file_type,
+                            file_id=pre_cached_file_id,
+                            status="cached",
+                        )
+                    except Exception:
+                        pass
+                if message.from_user:
+                    logging.download_cached(
+                        user_id=message.from_user.id,
+                        service="youtube",
+                        file_type=cache_file_type,
+                        url=canonical_pre_url,
+                    )
+                if not suppress_delete:
+                    await maybe_delete_user_message(message, user_settings.get("delete_message"))
+                return True
+
+        if show_service_status:
+            status_message = await message.answer(bm.downloading_video_status())
 
         yt = await _get_youtube_video_with_timeout(url)
         if not yt:
             await safe_delete_message(status_message)
             await message.reply(bm.nothing_found())
-            return
+            return False
         video = await asyncio.to_thread(get_video_stream, yt)
 
         audio_callback_data = (
@@ -322,7 +409,7 @@ async def download_video(message: types.Message, direct_url: Optional[str] = Non
         size_hint = safe_int(size_hint_raw, 0) or None
         if size_hint and size_hint >= MAX_FILE_SIZE:
             await handle_video_too_large(message, business_id=business_id)
-            return
+            return False
 
         async def _edit_status(text: str) -> None:
             await safe_edit_text(status_message, text)
@@ -354,8 +441,6 @@ async def download_video(message: types.Message, direct_url: Optional[str] = Non
                 on_retry_download,
             )
 
-        as_document = user_settings.get("as_document") == "on"
-
         _send_cached, _send_downloaded, _extract_file_id = (
             make_video_or_document_senders(
                 message,
@@ -368,9 +453,10 @@ async def download_video(message: types.Message, direct_url: Optional[str] = Non
         )
 
         async def _after_send():
-            await maybe_delete_user_message(
-                message, user_settings.get("delete_message")
-            )
+            if not suppress_delete:
+                await maybe_delete_user_message(
+                    message, user_settings.get("delete_message")
+                )
 
         async def _inspect_metrics(metrics):
             if metrics.size >= MAX_FILE_SIZE:
@@ -381,7 +467,6 @@ async def download_video(message: types.Message, direct_url: Optional[str] = Non
         _handle_backpressure = make_backpressure_handler(message, business_id)
 
         cache_key = f"{yt['webpage_url']}#document" if as_document else yt["webpage_url"]
-        cache_file_type = "document" if as_document else "video"
 
         sent_message = await run_single_media_flow(
             cache_key=cache_key,
@@ -413,15 +498,14 @@ async def download_video(message: types.Message, direct_url: Optional[str] = Non
             url=direct_url or yt.get("webpage_url") or cache_key,
             title=yt.get("title"),
         )
-        if sent_message and getattr(sent_message, "video", None):
-            request_lease.mark_success()
-            logging.debug(
-                "YouTube video cached: url=%s file_id=%s",
-                summarize_url_for_log(yt["webpage_url"]),
-                sent_message.video.file_id,
-            )
+        if sent_message and (getattr(sent_message, "video", None) or getattr(sent_message, "document", None)):
+            if request_lease is not None:
+                request_lease.mark_success()
+            return True
+        return sent_message is not None
     except DownloadTooLargeError:
         await handle_video_too_large(message, business_id=business_id)
+        return False
     except asyncio.TimeoutError:
         if show_service_status:
             await safe_edit_text(status_message, bm.timeout_error())
@@ -430,14 +514,17 @@ async def download_video(message: types.Message, direct_url: Optional[str] = Non
             )
         else:
             await handle_download_error(message, business_id=business_id)
+        return False
     except Exception as e:
         logging.error("Video download error: %s", e)
         await handle_download_error(message, business_id=business_id)
+        return False
     finally:
         if request_lease is not None:
             request_lease.finish()
         await safe_delete_message(status_message)
-    await update_info(message)
+        if not skip_dedupe:
+            await update_info(message)
 
 
 @router.message(
@@ -449,14 +536,24 @@ async def download_video(message: types.Message, direct_url: Optional[str] = Non
     | F.caption.regexp(YOUTUBE_MUSIC_URL_REGEX, mode="search")
 )
 @with_message_logging("youtube", "music_message")
-async def download_music(message: types.Message, direct_url: Optional[str] = None):
+async def download_music(
+    message: types.Message,
+    direct_url: Optional[str] = None,
+    *,
+    suppress_delete: bool = False,
+    skip_dedupe: bool = False,
+    title_hint: Optional[str] = None,
+):
     url = direct_url or _extract_youtube_url(
         get_message_text(message), YOUTUBE_MUSIC_URL_REGEX
     )
     if not url:
         return
+    if not skip_dedupe and is_youtube_playlist_url(url):
+        await download_playlist(message, direct_url=url, as_audio=True)
+        return
     business_id = message.business_connection_id
-    if await should_skip_duplicate_business_message(
+    if not skip_dedupe and await should_skip_duplicate_business_message(
         message, bot, service_name="YouTube audio", logger=logging
     ):
         await update_info(message)
@@ -472,20 +569,41 @@ async def download_music(message: types.Message, direct_url: Optional[str] = Non
     request_lease = None
     show_service_status = business_id is None
     try:
-        request_lease = await claim_message_request(message, service="youtube", url=url)
-        if request_lease is None:
-            return
-        await react_to_message(message, "👾", business_id=business_id)
+        if not skip_dedupe:
+            request_lease = await claim_message_request(message, service="youtube", url=url)
+            if request_lease is None:
+                return
+            await react_to_message(message, "👾", business_id=business_id)
         user_settings = await load_user_settings(db, message)
         bot_url = await get_bot_url(bot)
         bot_avatar = await get_bot_avatar_thumbnail(bot)
-        if show_service_status:
-            status_message = await message.answer(bm.downloading_audio_status())
 
-        yt = await _get_youtube_video_with_timeout(url)
+        pre_vid = extract_youtube_video_id(url)
+        canonical_pre_url = f"https://www.youtube.com/watch?v={pre_vid}" if pre_vid else url
+        pre_cache_key = build_media_cache_key(canonical_pre_url, variant=AUDIO_CACHE_VARIANT)
+        pre_cached_id = await db.get_file_id(pre_cache_key)
+
+        if show_service_status:
+            status_message = await message.answer(
+                bm.uploading_status() if pre_cached_id else bm.downloading_audio_status()
+            )
+
+        yt = None
+        try:
+            yt = await _get_youtube_video_with_timeout(url)
+        except Exception:
+            if not pre_cached_id:
+                raise
         if not yt:
-            await message.reply(bm.nothing_found())
-            return
+            if pre_cached_id:
+                yt = {
+                    "id": pre_vid or "cached",
+                    "title": title_hint or "YouTube Audio",
+                    "webpage_url": canonical_pre_url,
+                }
+            else:
+                await message.reply(bm.nothing_found())
+                return False
 
         audio_duration = yt.get("duration")
         audio_artist = get_audio_artist(yt)
@@ -572,10 +690,12 @@ async def download_music(message: types.Message, direct_url: Optional[str] = Non
             )
 
         async def _after_send(_result):
-            await maybe_delete_user_message(
-                message, user_settings.get("delete_message")
-            )
-            request_lease.mark_success()
+            if not suppress_delete:
+                await maybe_delete_user_message(
+                    message, user_settings.get("delete_message")
+                )
+            if request_lease is not None:
+                request_lease.mark_success()
 
         async def _on_missing_audio():
             await handle_download_error(message, business_id=business_id)
@@ -602,8 +722,7 @@ async def download_music(message: types.Message, direct_url: Optional[str] = Non
             url=yt.get("webpage_url") or url,
             title=yt.get("title"),
         )
-        if not result or result.from_cache:
-            return
+        return result is not None
     except (DownloadRateLimitError, DownloadQueueBusyError, DownloadTooLargeError) as e:
         await handle_download_backpressure_error(
             e,
@@ -611,6 +730,7 @@ async def download_music(message: types.Message, direct_url: Optional[str] = Non
             show_service_status=show_service_status,
             too_large_text=bm.audio_too_large(),
         )
+        return False
     except asyncio.TimeoutError:
         if show_service_status:
             await safe_edit_text(status_message, bm.timeout_error())
@@ -619,8 +739,137 @@ async def download_music(message: types.Message, direct_url: Optional[str] = Non
             )
         else:
             await handle_download_error(message, business_id=business_id)
+        return False
     except Exception as e:
         logging.error("Audio download error: %s", e)
+        await handle_download_error(message, business_id=business_id)
+        return False
+    finally:
+        if request_lease is not None:
+            request_lease.finish()
+        await safe_delete_message(status_message)
+        if not skip_dedupe:
+            await update_info(message)
+
+
+async def download_playlist(
+    message: types.Message,
+    direct_url: Optional[str] = None,
+    *,
+    as_audio: bool = False,
+) -> None:
+    url = direct_url or _extract_youtube_url(
+        get_message_text(message),
+        YOUTUBE_MUSIC_URL_REGEX if as_audio else YOUTUBE_VIDEO_URL_REGEX,
+    )
+    if not url:
+        return
+    business_id = message.business_connection_id
+    if await should_skip_duplicate_business_message(
+        message, bot, service_name="YouTube playlist", logger=logging
+    ):
+        await update_info(message)
+        return
+
+    request_lease = None
+    status_message: Optional[types.Message] = None
+    show_service_status = business_id is None
+    try:
+        request_lease = await claim_message_request(message, service="youtube_playlist", url=url)
+        if request_lease is None:
+            return
+        await react_to_message(message, "👾", business_id=business_id)
+        await send_analytics(
+            user_id=message.from_user.id,
+            chat_type=message.chat.type,
+            action_name="youtube_playlist",
+        )
+        if show_service_status:
+            status_message = await message.answer(
+                bm.downloading_audio_status() if as_audio else bm.downloading_video_status()
+            )
+
+        playlist = await _get_youtube_playlist_with_timeout(url, max_items=PLAYLIST_MAX_ITEMS)
+        entries = (playlist or {}).get("entries") or []
+        if not playlist or not entries:
+            await safe_delete_message(status_message)
+            status_message = None
+            await message.reply(bm.playlist_empty())
+            return
+
+        playlist_title = playlist.get("title") or "YouTube Playlist"
+        total_detected = int(playlist.get("total_count") or len(entries))
+        use_audio = as_audio or bool(playlist.get("is_music"))
+
+        await safe_delete_message(status_message)
+        status_message = None
+        if show_service_status:
+            status_message = await message.answer(
+                bm.playlist_started(playlist_title, len(entries), total_detected),
+                parse_mode="HTML",
+            )
+
+        delivered_count = 0
+        for index, entry in enumerate(entries, start=1):
+            item_url = entry.get("url")
+            item_title = entry.get("title")
+            if not item_url:
+                continue
+            if show_service_status:
+                await safe_edit_text(
+                    status_message,
+                    bm.playlist_item_progress(index, len(entries), item_title),
+                    parse_mode="HTML",
+                )
+            try:
+                if use_audio:
+                    ok = await download_music(
+                        message,
+                        direct_url=item_url,
+                        suppress_delete=True,
+                        skip_dedupe=True,
+                        title_hint=item_title,
+                    )
+                else:
+                    ok = await download_video(
+                        message,
+                        direct_url=item_url,
+                        suppress_delete=True,
+                        skip_dedupe=True,
+                        title_hint=item_title,
+                    )
+                if ok is not False:
+                    delivered_count += 1
+            except Exception as exc:
+                logging.error(
+                    "YouTube playlist item failed: index=%s url=%s error=%s",
+                    index,
+                    summarize_url_for_log(item_url),
+                    exc,
+                )
+
+        if delivered_count > 0:
+            request_lease.mark_success()
+            user_settings = await load_user_settings(db, message)
+            await maybe_delete_user_message(message, user_settings.get("delete_message"))
+
+        await safe_delete_message(status_message)
+        status_message = None
+        if show_service_status:
+            finish_msg = await message.answer(
+                bm.playlist_finished(delivered_count, len(entries)),
+                parse_mode="HTML",
+            )
+            await asyncio.sleep(2)
+            await safe_delete_message(finish_msg)
+    except asyncio.TimeoutError:
+        await safe_delete_message(status_message)
+        status_message = None
+        await handle_download_error(message, business_id=business_id, text=bm.timeout_error())
+    except Exception as exc:
+        logging.error("YouTube playlist download error: %s", exc)
+        await safe_delete_message(status_message)
+        status_message = None
         await handle_download_error(message, business_id=business_id)
     finally:
         if request_lease is not None:

@@ -42,7 +42,10 @@ from handlers.utils import (
 )
 from services.inline.service_icons import get_inline_service_icon
 from services.logger import logger as logging, summarize_text_for_log, summarize_url_for_log
-from services.media.delivery import send_cached_media_entries
+from services.media.delivery import (
+    send_cached_media_entries,
+    try_deliver_prefetched_cached_media,
+)
 from services.media.orchestration import (
     make_message_backpressure_handler,
     run_media_group_flow,
@@ -57,6 +60,7 @@ from services.platforms.facebook_media import (
     FacebookPost,
     get_facebook_preview_url,
     parse_facebook_post,
+    resolve_facebook_redirect_url,
     strip_facebook_url,
 )
 from utils.cobalt_client import fetch_cobalt_data
@@ -122,6 +126,27 @@ async def process_facebook(message: types.Message, direct_url: Optional[str] = N
         await react_to_message(message, "\U0001F47E", business_id=business_id)
         user_settings = await load_user_settings(db, message)
 
+        canonical_url = await resolve_facebook_redirect_url(source_url)
+        extra_keys = [source_url] if canonical_url != source_url else ()
+        prefetched = await try_deliver_prefetched_cached_media(
+            message,
+            db_service=db,
+            base_url=canonical_url,
+            service="facebook",
+            caption=bm.captions(user_settings["captions"], None, bot_url),
+            reply_markup_fn=lambda: kb.return_video_info_keyboard(
+                None, None, None, None, None, canonical_url, user_settings,
+                audio_callback_data=None,
+            ),
+            as_document=False,
+            extra_video_keys=extra_keys,
+            on_after_send=lambda: maybe_delete_user_message(message, user_settings["delete_message"]),
+        )
+        if prefetched:
+            request_lease.mark_success()
+            return
+
+        source_url = canonical_url
         post = await facebook_service.fetch_post(source_url)
         if not post or not post.media_list:
             await handle_download_error(message, business_id=business_id)

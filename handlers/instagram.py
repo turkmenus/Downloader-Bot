@@ -59,6 +59,7 @@ from services.media.delivery import (
     make_video_or_document_senders,
     send_audio_with_thumbnail,
     send_cached_media_entries,
+    try_deliver_prefetched_cached_media,
 )
 from services.media.orchestration import run_single_media_flow
 from services.media.resolver import resolve_cached_media_items
@@ -149,6 +150,32 @@ async def process_instagram(message: types.Message, direct_url: Optional[str] = 
         )
         user_settings = await load_user_settings(db, message)
         await react_to_message(message, "👾", business_id=business_id)
+
+        as_document = user_settings.get("as_document") == "on"
+        prefetched = await try_deliver_prefetched_cached_media(
+            message,
+            db_service=db,
+            base_url=url,
+            service="instagram",
+            caption=bm.captions(user_settings["captions"], None, bot_url),
+            reply_markup_fn=lambda: kb.return_video_info_keyboard(
+                None,
+                None,
+                None,
+                None,
+                "",
+                url,
+                user_settings,
+                audio_callback_data=f"audio:inst:{url}",
+            ),
+            as_document=as_document,
+            on_after_send=lambda: maybe_delete_user_message(
+                message, user_settings["delete_message"]
+            ),
+        )
+        if prefetched:
+            request_lease.mark_success()
+            return
 
         data = await inst_service.fetch_data(url)
         if not data or not data.media_list:

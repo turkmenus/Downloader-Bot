@@ -1004,6 +1004,82 @@ def batch_links_finished(total: int):
     )
 
 
+def playlist_started(title: str, processed_total: int, detected_total: int | None = None):
+    safe_title = _html.escape(str(title or "Playlist"))
+    if detected_total is not None and detected_total > processed_total:
+        return tr_text(
+            {
+                "tr": (
+                    f"📂 <b>{safe_title}</b> oynatma listesi bulundu ({detected_total} öğe).\n"
+                    f"İlk <b>{processed_total}</b> medya sırayla indiriliyor..."
+                ),
+                "ru": (
+                    f"📂 Найден плейлист <b>{safe_title}</b> ({detected_total} элементов).\n"
+                    f"Загружаю первые <b>{processed_total}</b> по очереди..."
+                ),
+                "en": (
+                    f"📂 Found playlist <b>{safe_title}</b> ({detected_total} items).\n"
+                    f"Downloading the first <b>{processed_total}</b> items one by one..."
+                ),
+            }
+        )
+    return tr_text(
+        {
+            "tr": (
+                f"📂 <b>{safe_title}</b> oynatma listesi bulundu.\n"
+                f"Toplam <b>{processed_total}</b> medya sırayla hazırlanıyor..."
+            ),
+            "ru": (
+                f"📂 Найден плейлист <b>{safe_title}</b>.\n"
+                f"Подготавливаю <b>{processed_total}</b> медиа по очереди..."
+            ),
+            "en": (
+                f"📂 Found playlist <b>{safe_title}</b>.\n"
+                f"Preparing <b>{processed_total}</b> items one by one..."
+            ),
+        }
+    )
+
+
+def playlist_item_progress(current: int, total: int, item_title: str | None = None):
+    if item_title:
+        safe_item = _html.escape(str(item_title))
+        return tr_text(
+            {
+                "tr": f"⏳ Liste öğesi işleniyor ({current}/{total}): <b>{safe_item}</b>",
+                "ru": f"⏳ Обработка элемента ({current}/{total}): <b>{safe_item}</b>",
+                "en": f"⏳ Processing playlist item ({current}/{total}): <b>{safe_item}</b>",
+            }
+        )
+    return tr_text(
+        {
+            "tr": f"⏳ Liste öğesi işleniyor ({current}/{total})...",
+            "ru": f"⏳ Обработка элемента плейлиста ({current}/{total})...",
+            "en": f"⏳ Processing playlist item ({current}/{total})...",
+        }
+    )
+
+
+def playlist_finished(delivered_total: int, processed_total: int):
+    return tr_text(
+        {
+            "tr": f"✅ Oynatma listesi tamamlandı ({delivered_total}/{processed_total} medya teslim edildi).",
+            "ru": f"✅ Загрузка плейлиста завершена (доставлено {delivered_total} из {processed_total}).",
+            "en": f"✅ Playlist download finished ({delivered_total}/{processed_total} items delivered).",
+        }
+    )
+
+
+def playlist_empty():
+    return tr_text(
+        {
+            "tr": "Bu oynatma listesinde indirilebilir medya bulunamadı veya liste gizli.",
+            "ru": "В этом плейлисте не найдено доступных медиа или он является приватным.",
+            "en": "No downloadable media found in this playlist, or the playlist is private.",
+        }
+    )
+
+
 def timeout_error():
     return tr_text(
         {

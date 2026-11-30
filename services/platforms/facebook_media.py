@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Optional
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
+import aiohttp
 import yt_dlp
 
 from services.logger import logger as logging
@@ -18,6 +19,7 @@ from utils.download_manager import (
     DownloadError as DownloadError,  # noqa: F401  (re-exported for handlers)
     DownloadMetrics,
 )
+from utils.http_client import get_http_session
 
 logging = logging.bind(service="facebook_media")
 
@@ -27,6 +29,43 @@ FACEBOOK_URL_REGEX = (
 )
 
 _PRESERVED_QUERY_KEYS = frozenset({"v", "id"})
+_resolved_facebook_url_cache: dict[str, str] = {}
+
+
+async def resolve_facebook_redirect_url(url: str) -> str:
+    """Resolve one-time Facebook /share/ and fb.watch/ redirect URLs to their canonical reel/video URL."""
+    cleaned = strip_facebook_url(url)
+    cached = _resolved_facebook_url_cache.get(cleaned)
+    if cached:
+        return cached
+
+    low = cleaned.lower()
+    if "/share/" not in low and "fb.watch/" not in low:
+        return cleaned
+
+    try:
+        session = await get_http_session()
+        timeout = aiohttp.ClientTimeout(total=4, connect=2, sock_read=3)
+        async with session.head(
+            cleaned,
+            allow_redirects=True,
+            headers={"User-Agent": "Mozilla/5.0"},
+            timeout=timeout,
+        ) as response:
+            final_url = str(response.url or "")
+        if (
+            final_url
+            and "facebook.com" in final_url.lower()
+            and "/login" not in final_url.lower()
+            and "/share/" not in final_url.lower()
+        ):
+            resolved = strip_facebook_url(final_url)
+            _resolved_facebook_url_cache[cleaned] = resolved
+            return resolved
+    except Exception as exc:
+        logging.debug("Facebook redirect resolution skipped: url=%s error=%s", cleaned, exc)
+
+    return cleaned
 
 
 def strip_facebook_url(url: str) -> str:

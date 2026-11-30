@@ -74,3 +74,66 @@ async def test_process_spotify_downloads_matching_track_with_metadata(monkeypatc
     assert kwargs["performer"] == "Artist Name"
     assert kwargs["duration"] == 201
     spotify.db.add_file.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_process_spotify_playlist_downloads_and_uses_cache_for_tracks(monkeypatch):
+    status_msg = SimpleNamespace(delete=AsyncMock())
+    message = SimpleNamespace(
+        from_user=SimpleNamespace(id=7, username="tester", full_name="Tester"),
+        business_connection_id=None,
+        chat=SimpleNamespace(id=99, type="private"),
+        answer=AsyncMock(return_value=status_msg),
+        reply_audio=AsyncMock(
+            return_value=SimpleNamespace(audio=SimpleNamespace(file_id="cached-track-id"))
+        ),
+        reply=AsyncMock(),
+    )
+    playlist_data = {
+        "id": "spotify:playlist:PL123",
+        "spotify_id": "PL123",
+        "kind": "playlist",
+        "title": "Test Playlist",
+        "total_count": 2,
+        "tracks": [
+            {
+                "spotify_id": "T1",
+                "title": "Track 1",
+                "artists": "Artist 1",
+                "duration": 180,
+                "url": "https://open.spotify.com/track/T1",
+                "source_url": "https://open.spotify.com/track/T1",
+            },
+            {
+                "spotify_id": "T2",
+                "title": "Track 2",
+                "artists": "Artist 2",
+                "duration": 200,
+                "url": "https://open.spotify.com/track/T2",
+                "source_url": "https://open.spotify.com/track/T2",
+            },
+        ],
+    }
+
+    monkeypatch.setattr(spotify, "should_skip_duplicate_business_message", AsyncMock(return_value=False))
+    monkeypatch.setattr(spotify, "react_to_message", AsyncMock())
+    monkeypatch.setattr(spotify, "send_analytics", AsyncMock())
+    monkeypatch.setattr(spotify, "load_user_settings", AsyncMock(return_value={"captions": "off", "delete_message": "off"}))
+    monkeypatch.setattr(spotify, "get_bot_url", AsyncMock(return_value="https://t.me/maxloadbot"))
+    monkeypatch.setattr(spotify, "get_spotify_playlist", AsyncMock(return_value=playlist_data))
+    monkeypatch.setattr(spotify.db, "get_file_id", AsyncMock(side_effect=lambda key: f"cached-{key}"))
+    monkeypatch.setattr(spotify, "download_mp3_with_ytdlp_metrics", AsyncMock())
+    monkeypatch.setattr(spotify, "send_chat_action_if_needed", AsyncMock())
+    monkeypatch.setattr(spotify, "safe_edit_text", AsyncMock(return_value=True))
+    monkeypatch.setattr(spotify, "safe_delete_message", AsyncMock())
+    monkeypatch.setattr(spotify, "update_info", AsyncMock())
+    monkeypatch.setattr(spotify.asyncio, "sleep", AsyncMock())
+
+    await spotify.process_spotify(
+        message, direct_url="https://open.spotify.com/playlist/PL123?si=abc"
+    )
+
+    assert message.reply_audio.await_count == 2
+    spotify.download_mp3_with_ytdlp_metrics.assert_not_awaited()
+    assert message.reply_audio.await_args_list[0].kwargs["title"] == "Track 1"
+    assert message.reply_audio.await_args_list[1].kwargs["title"] == "Track 2"

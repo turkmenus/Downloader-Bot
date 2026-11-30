@@ -13,7 +13,10 @@ from config import CHANNEL_ID, COBALT_API_KEY, COBALT_API_URL, OUTPUT_DIR, MAX_F
 from handlers.deps import build_handler_dependencies
 from handlers.pinterest_inline import handle_pinterest_inline_query, send_inline_pinterest_media
 from handlers.request_dedupe import claim_message_request
-from services.media.delivery import send_cached_media_entries
+from services.media.delivery import (
+    send_cached_media_entries,
+    try_deliver_prefetched_cached_media,
+)
 from services.media.video_metadata import build_video_send_kwargs
 from services.media.orchestration import (
     make_message_backpressure_handler,
@@ -122,6 +125,23 @@ async def process_pinterest(message: types.Message, direct_url: Optional[str] = 
         await send_analytics(user_id=message.from_user.id, chat_type=message.chat.type, action_name="pinterest_media")
         await react_to_message(message, "\U0001F47E", business_id=business_id)
         user_settings = await load_user_settings(db, message)
+
+        prefetched = await try_deliver_prefetched_cached_media(
+            message,
+            db_service=db,
+            base_url=source_url,
+            service="pinterest",
+            caption=bm.captions(user_settings["captions"], None, bot_url),
+            reply_markup_fn=lambda: kb.return_video_info_keyboard(
+                None, None, None, None, None, source_url, user_settings,
+                audio_callback_data=None,
+            ),
+            as_document=False,
+            on_after_send=lambda: maybe_delete_user_message(message, user_settings["delete_message"]),
+        )
+        if prefetched:
+            request_lease.mark_success()
+            return
 
         post = await pinterest_service.fetch_post(source_url)
         if not post or not post.media_list:
