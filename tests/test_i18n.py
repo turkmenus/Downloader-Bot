@@ -26,7 +26,7 @@ def test_russian_and_english_translations():
         assert "Скачиваю видео" in bm.downloading_video_status()
 
     with language_scope("en"):
-        assert "Welcome to MaxLoad" in bm.welcome_message()
+        assert "Welcome to HSM Arhiwator" in bm.welcome_message()
         assert "Settings" in bm.settings()
         assert "Downloading video" in bm.downloading_video_status()
 

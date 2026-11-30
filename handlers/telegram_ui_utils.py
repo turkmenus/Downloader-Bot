@@ -493,20 +493,21 @@ def _format_eta_short(seconds: Optional[float]) -> str:
 
 
 def build_queue_status(label: str, ticket: QueueTicket) -> str:
+    hourglass_icon = "<tg-emoji emoji-id='5451732530048802485'>⏳</tg-emoji>"
     return tr_text(
         {
             "tr": (
-                f"{label} sıraya alınıyor...\n"
+                f"{hourglass_icon} {label} sıraya alınıyor...\n"
                 f"Sıra: {ticket.position}\n"
                 f"Aktif işçi: {ticket.active_workers}"
             ),
             "ru": (
-                f"{label} добавлено в очередь...\n"
+                f"{hourglass_icon} {label} добавлено в очередь...\n"
                 f"Позиция: {ticket.position}\n"
                 f"Воркеров: {ticket.active_workers}"
             ),
             "en": (
-                f"Queueing {label}...\n"
+                f"{hourglass_icon} Queueing {label}...\n"
                 f"Position: {ticket.position}\n"
                 f"Workers: {ticket.active_workers}"
             ),
@@ -521,6 +522,7 @@ def _build_progress_bar(percent: float, width: int = 10) -> str:
 
 
 def build_progress_status(label: str, progress: DownloadProgress) -> str:
+    dl_icon = "<tg-emoji emoji-id='5433811242135331842'>⬇️</tg-emoji>"
     speed = _format_bytes(int(progress.speed_bps)) + "/s"
     downloaded = _format_bytes(progress.downloaded_bytes)
     if progress.total_bytes > 0:
@@ -528,12 +530,12 @@ def build_progress_status(label: str, progress: DownloadProgress) -> str:
         percent = (progress.downloaded_bytes / progress.total_bytes) * 100.0
         bar = _build_progress_bar(percent)
         return (
-            f"⬇️ {label}\n"
+            f"{dl_icon} {label}\n"
             f"{bar} {percent:.0f}%\n"
             f"{downloaded} / {total} • {speed} • {_format_eta_short(progress.eta_seconds)}"
         )
     return (
-        f"⬇️ {label}\n{downloaded} • {speed} • {_format_eta_short(progress.eta_seconds)}"
+        f"{dl_icon} {label}\n{downloaded} • {speed} • {_format_eta_short(progress.eta_seconds)}"
     )
 
 

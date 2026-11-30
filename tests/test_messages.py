@@ -9,7 +9,7 @@ def test_captions_truncates_to_telegram_media_limit():
     out = bm.captions("on", long_text, "t.me/testbot")
     assert isinstance(out, str)
     assert len(out) <= 1024
-    assert "MaxLoad" in out
+    assert "HSM Arhiwator" in out
 
 
 def test_captions_escapes_html_in_user_text():
