@@ -15,7 +15,10 @@ import messages as bm
 from config import OUTPUT_DIR, CHANNEL_ID, MAX_FILE_SIZE
 from handlers.deps import build_handler_dependencies
 from services.media.orchestration import make_message_backpressure_handler, run_media_collection_flow
-from services.media.delivery import send_cached_media_entries
+from services.media.delivery import (
+    send_cached_media_entries,
+    try_deliver_prefetched_cached_media,
+)
 from handlers.twitter_inline import handle_twitter_inline_query, send_inline_twitter_media
 from handlers.request_dedupe import claim_message_request
 from services.platforms.twitter_media import (
@@ -352,6 +355,8 @@ async def reply_media(message, tweet_id, tweet_media, bot_url, business_id, user
     retweets = tweet_media['retweets']
     status_message: Optional[types.Message] = None
     delivered = False
+    all_cached = False
+    first_file_id: Optional[str] = None
     try:
         if business_id is None:
             status_message = await message.answer(bm.downloading_video_status())
@@ -364,6 +369,7 @@ async def reply_media(message, tweet_id, tweet_media, bot_url, business_id, user
             await safe_edit_text(status_message, text)
 
         async def _fetch_entries():
+            nonlocal all_cached, first_file_id
             media_entries = await _collect_media_entries(
                 tweet_id,
                 tweet_media,
@@ -371,6 +377,11 @@ async def reply_media(message, tweet_id, tweet_media, bot_url, business_id, user
                 chat_id=message.chat.id,
                 request_id=f"twitter:{message.chat.id}:{message.message_id}:{tweet_id}",
                 download_dir_name=tweet_dir_name,
+            )
+            all_cached = bool(media_entries) and all(bool(item.get("cached")) for item in media_entries)
+            first_file_id = next(
+                (str(item["file_id"]) for item in media_entries if item.get("file_id")),
+                None,
             )
             logging.debug(
                 "Tweet media fetched: tweet_id=%s photos=%s videos=%s",
@@ -422,11 +433,19 @@ async def reply_media(message, tweet_id, tweet_media, bot_url, business_id, user
                 message.from_user.id,
                 tweet_id,
             )
-            logging.download_success(
-                service="twitter",
-                user_id=message.from_user.id if message.from_user else None,
-                url=post_url,
-            )
+            if all_cached:
+                logging.download_cached(
+                    user_id=message.from_user.id if message.from_user else 0,
+                    service="twitter",
+                    file_type="media",
+                    url=post_url,
+                )
+            else:
+                logging.download_success(
+                    service="twitter",
+                    user_id=message.from_user.id if message.from_user else None,
+                    url=post_url,
+                )
             if db and hasattr(db, "record_download"):
                 await db.record_download(
                     user_id=message.from_user.id if message.from_user else None,
@@ -435,7 +454,8 @@ async def reply_media(message, tweet_id, tweet_media, bot_url, business_id, user
                     service="twitter",
                     url=post_url,
                     title=post_caption[:100] if post_caption else None,
-                    status="success",
+                    file_id=first_file_id,
+                    status="cached" if all_cached else "success",
                 )
         return delivered
     except Exception as e:
@@ -523,8 +543,33 @@ async def handle_tweet_links(message, direct_url: Optional[str] = None):
         tweet_ids = await extract_tweet_ids_async(text)
         if tweet_ids:
             logging.debug("Twitter links parsed: user_id=%s count=%s", message.from_user.id, len(tweet_ids))
+            remaining_tweet_ids: list[str] = []
+            as_document = user_settings.get("as_document") == "on"
+            for tweet_id in tweet_ids:
+                canonical_tw_url = f"https://twitter.com/i/status/{tweet_id}"
+                prefetched = await try_deliver_prefetched_cached_media(
+                    message,
+                    db_service=db,
+                    base_url=canonical_tw_url,
+                    service="twitter",
+                    caption=bm.captions(user_settings.get("captions"), None, bot_url),
+                    reply_markup_fn=lambda u=canonical_tw_url: kb.return_video_info_keyboard(
+                        None, None, None, None, None, u, user_settings
+                    ),
+                    as_document=as_document,
+                )
+                if prefetched:
+                    if request_lease is not None:
+                        request_lease.mark_success()
+                    await maybe_delete_user_message(message, user_settings.get("delete_message"))
+                else:
+                    remaining_tweet_ids.append(tweet_id)
+
+            if not remaining_tweet_ids:
+                return
+
             await send_chat_action_if_needed(bot, message.chat.id, "typing", business_id)
-            prefetched_payloads = await _prefetch_tweet_payloads(tweet_ids)
+            prefetched_payloads = await _prefetch_tweet_payloads(remaining_tweet_ids)
 
             for tweet_id, media in prefetched_payloads:
                 try:

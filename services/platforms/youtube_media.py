@@ -4,6 +4,7 @@ import os
 import re
 import time
 from typing import Any, Awaitable, Callable, Optional
+from urllib.parse import parse_qs, urlparse
 
 from services.logger import logger as logging
 from services.media.artist_names import normalize_artist_names
@@ -219,6 +220,29 @@ def is_manifest_stream(stream: dict) -> bool:
     return "m3u8" in protocol or "dash" in protocol or manifest_url.endswith(".m3u8")
 
 
+def is_youtube_playlist_url(url: str | None) -> bool:
+    raw = (url or "").strip()
+    if not raw:
+        return False
+    try:
+        parsed = urlparse(raw)
+    except Exception:
+        return False
+    query = parse_qs(parsed.query or "")
+    list_id = ((query.get("list") or [""])[0]).strip()
+    if not list_id:
+        return False
+    path = (parsed.path or "").rstrip("/").lower()
+    if path == "/playlist":
+        return True
+    video_id = ((query.get("v") or [""])[0]).strip()
+    if not video_id:
+        return True
+    # Treat explicit user/channel playlists & albums (PL, OLAK, UU, FL, LL, etc.)
+    # as playlists, while single-track auto-generated radio mixes (RD...) with v= download that video.
+    return not list_id.upper().startswith("RD")
+
+
 class YouTubeMediaService:
     def __init__(
         self,
@@ -256,6 +280,70 @@ class YouTubeMediaService:
                 return ydl.extract_info(url, download=False)
         except Exception as exc:
             logging.error("Error fetching YouTube info: %s", exc)
+            return None
+
+    def get_youtube_playlist(self, url: str, max_items: int = 20) -> Optional[dict[str, Any]]:
+        """Extract flat playlist metadata and entry URLs from a YouTube / YouTube Music playlist."""
+        try:
+            parsed = urlparse(url.strip())
+            query = parse_qs(parsed.query or "")
+            list_id = ((query.get("list") or [""])[0]).strip()
+            is_music = (parsed.netloc or "").lower().startswith("music.")
+            host = "music.youtube.com" if is_music else "www.youtube.com"
+            target_url = f"https://{host}/playlist?list={list_id}" if list_id else url
+
+            limit = max(1, int(max_items))
+            ydl_opts = build_ytdlp_youtube_options(
+                skip_download=True,
+                extract_flat="in_playlist",
+                playlistend=limit,
+                noplaylist=False,
+                ignore_no_formats_error=True,
+            )
+            with self._youtube_dl_factory(ydl_opts) as ydl:
+                info = ydl.extract_info(target_url, download=False)
+            if not isinstance(info, dict):
+                return None
+
+            raw_entries = info.get("entries")
+            if raw_entries is None:
+                return None
+            raw_list = list(raw_entries)
+            entries: list[dict[str, Any]] = []
+            for entry in raw_list:
+                if not isinstance(entry, dict):
+                    continue
+                vid = (entry.get("id") or "").strip()
+                raw_url = (entry.get("webpage_url") or entry.get("url") or "").strip()
+                if vid:
+                    entry_url = f"https://{host}/watch?v={vid}"
+                elif raw_url.startswith(("http://", "https://")):
+                    entry_url = raw_url
+                elif raw_url:
+                    entry_url = f"https://{host}/watch?v={raw_url}"
+                else:
+                    continue
+                entries.append(
+                    {
+                        "id": vid or None,
+                        "title": entry.get("title"),
+                        "url": entry_url,
+                        "duration": entry.get("duration"),
+                    }
+                )
+                if len(entries) >= limit:
+                    break
+
+            total_count = info.get("playlist_count") or len(raw_list) or len(entries)
+            return {
+                "id": info.get("id") or list_id,
+                "title": info.get("title") or "YouTube Playlist",
+                "entries": entries,
+                "total_count": int(total_count),
+                "is_music": is_music,
+            }
+        except Exception as exc:
+            logging.error("Error fetching YouTube playlist info: %s", exc)
             return None
 
     def search_youtube_track(self, query: str) -> Optional[dict[str, Any]]:

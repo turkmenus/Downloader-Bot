@@ -9,7 +9,7 @@ from aiogram.types import FSInputFile
 
 import messages as bm
 from app_context import bot, db, send_analytics
-from config import MAX_FILE_SIZE
+from config import MAX_FILE_SIZE, PLAYLIST_MAX_ITEMS
 from handlers.request_dedupe import claim_message_request
 from handlers.user import update_info
 from handlers.utils import (
@@ -39,7 +39,9 @@ from services.media.audio_metadata import (
 from services.media.delivery import build_audio_cache_key, send_audio_with_thumbnail
 from services.platforms.spotify_media import (
     SpotifyError,
+    get_spotify_playlist,
     get_spotify_track,
+    parse_spotify_url,
     strip_spotify_url,
 )
 from utils.download_manager import (
@@ -50,7 +52,7 @@ from utils.download_manager import (
 
 logging = logging.bind(service="spotify")
 
-SPOTIFY_URL_REGEX = r"https?://(?:(?:open|www)\.)?spotify\.com/(?:intl-[a-z]{2}/)?track/[A-Za-z0-9]+(?:\?\S*)?"
+SPOTIFY_URL_REGEX = r"https?://(?:(?:open|www)\.)?spotify\.com/(?:intl-[a-z]{2}/)?(?:track|playlist|album)/[A-Za-z0-9]+(?:\?\S*)?"
 
 router = Router()
 
@@ -71,11 +73,23 @@ def _extract_spotify_url(text: str) -> str | None:
     | F.caption.regexp(SPOTIFY_URL_REGEX, mode="search")
 )
 @with_message_logging("spotify", "message")
-async def process_spotify(message: types.Message, direct_url: Optional[str] = None):
+async def process_spotify(
+    message: types.Message,
+    direct_url: Optional[str] = None,
+    *,
+    preloaded_track: Optional[dict] = None,
+    suppress_delete: bool = False,
+    skip_dedupe: bool = False,
+):
     source_url = strip_spotify_url(direct_url) if direct_url else _extract_spotify_url(
         get_message_text(message)
     )
     if not source_url:
+        return
+
+    parsed_entity = parse_spotify_url(source_url)
+    if not skip_dedupe and parsed_entity and parsed_entity[0] in {"playlist", "album"}:
+        await process_spotify_playlist(message, direct_url=source_url)
         return
 
     business_id = message.business_connection_id
@@ -83,15 +97,16 @@ async def process_spotify(message: types.Message, direct_url: Optional[str] = No
     status_message: Optional[types.Message] = None
     request_lease = None
     try:
-        if await should_skip_duplicate_business_message(
+        if not skip_dedupe and await should_skip_duplicate_business_message(
             message, bot, service_name="Spotify", logger=logging
         ):
             return
-        request_lease = await claim_message_request(
-            message, service="spotify", url=source_url
-        )
-        if request_lease is None:
-            return
+        if not skip_dedupe:
+            request_lease = await claim_message_request(
+                message, service="spotify", url=source_url
+            )
+            if request_lease is None:
+                return
 
         logging.debug(
             "Spotify track request: user_id=%s url=%s",
@@ -103,14 +118,19 @@ async def process_spotify(message: types.Message, direct_url: Optional[str] = No
             chat_type=message.chat.type,
             action_name="spotify_audio",
         )
-        await react_to_message(message, "👾", business_id=business_id)
+        if not skip_dedupe:
+            await react_to_message(message, "👾", business_id=business_id)
         user_settings = await load_user_settings(db, message)
         bot_url = await get_bot_url(bot)
-        if show_service_status:
-            status_message = await message.answer(bm.downloading_audio_status())
 
         cache_key = build_audio_cache_key(source_url)
-        track: dict | None = None
+        pre_cached_id = await db.get_file_id(cache_key)
+        if show_service_status and not skip_dedupe:
+            status_message = await message.answer(
+                bm.uploading_status() if pre_cached_id else bm.downloading_audio_status()
+            )
+
+        track: dict | None = preloaded_track
         youtube_track: dict | None = None
 
         async def _send_cached(file_id: str):
@@ -118,15 +138,24 @@ async def process_spotify(message: types.Message, direct_url: Optional[str] = No
             await send_chat_action_if_needed(
                 bot, message.chat.id, "upload_audio", business_id
             )
-            return await message.reply_audio(
-                audio=file_id,
-                caption=bm.captions(user_settings["captions"], None, bot_url),
-                parse_mode="HTML",
-            )
+            send_kwargs = {
+                "audio": file_id,
+                "caption": bm.captions(user_settings["captions"], None, bot_url),
+                "parse_mode": "HTML",
+            }
+            if track:
+                if track.get("title"):
+                    send_kwargs["title"] = track["title"]
+                if track.get("artists"):
+                    send_kwargs["performer"] = track["artists"]
+                if track.get("duration"):
+                    send_kwargs["duration"] = track["duration"]
+            return await message.reply_audio(**send_kwargs)
 
         async def _fetch_track() -> bool:
             nonlocal track, youtube_track
-            track = await get_spotify_track(source_url)
+            if track is None:
+                track = await get_spotify_track(source_url)
             query = " - ".join(
                 value
                 for value in (track.get("artists"), track.get("title"))
@@ -183,8 +212,10 @@ async def process_spotify(message: types.Message, direct_url: Optional[str] = No
             )
 
         async def _after_send(_result):
-            await maybe_delete_user_message(message, user_settings["delete_message"])
-            request_lease.mark_success()
+            if not suppress_delete:
+                await maybe_delete_user_message(message, user_settings["delete_message"])
+            if request_lease is not None:
+                request_lease.mark_success()
 
         async def _on_missing_audio():
             await handle_download_error(message, business_id=business_id)
@@ -192,7 +223,7 @@ async def process_spotify(message: types.Message, direct_url: Optional[str] = No
         async def _on_too_large():
             await message.reply(bm.audio_too_large())
 
-        await run_audio_flow(
+        result = await run_audio_flow(
             cache_key=cache_key,
             db_service=db,
             send_cached=_send_cached,
@@ -210,10 +241,13 @@ async def process_spotify(message: types.Message, direct_url: Optional[str] = No
             chat_type=getattr(message.chat, "type", None),
             service="spotify",
             url=source_url,
+            title=track.get("title") if track else None,
         )
+        return result is not None
     except SpotifyError as exc:
         logging.warning("Spotify metadata error: url=%s error=%s", source_url, exc)
         await message.reply(bm.spotify_metadata_failed())
+        return False
     except (DownloadRateLimitError, DownloadQueueBusyError, DownloadTooLargeError) as exc:
         await handle_download_backpressure_error(
             exc,
@@ -221,12 +255,130 @@ async def process_spotify(message: types.Message, direct_url: Optional[str] = No
             show_service_status=show_service_status,
             too_large_text=bm.audio_too_large(),
         )
+        return False
     except asyncio.TimeoutError:
         await handle_download_error(
             message, business_id=business_id, text=bm.timeout_error()
         )
+        return False
     except Exception as exc:
         logging.exception("Spotify download failed: error=%s", exc)
+        await handle_download_error(message, business_id=business_id)
+        return False
+    finally:
+        if request_lease is not None:
+            request_lease.finish()
+        await safe_delete_message(status_message)
+        if not skip_dedupe:
+            await update_info(message)
+
+
+async def process_spotify_playlist(
+    message: types.Message,
+    direct_url: Optional[str] = None,
+) -> None:
+    source_url = strip_spotify_url(direct_url) if direct_url else _extract_spotify_url(
+        get_message_text(message)
+    )
+    if not source_url:
+        return
+
+    business_id = message.business_connection_id
+    show_service_status = business_id is None
+    status_message: Optional[types.Message] = None
+    request_lease = None
+    try:
+        if await should_skip_duplicate_business_message(
+            message, bot, service_name="Spotify playlist", logger=logging
+        ):
+            return
+        request_lease = await claim_message_request(
+            message, service="spotify_playlist", url=source_url
+        )
+        if request_lease is None:
+            return
+
+        await send_analytics(
+            user_id=message.from_user.id,
+            chat_type=message.chat.type,
+            action_name="spotify_playlist",
+        )
+        await react_to_message(message, "👾", business_id=business_id)
+        if show_service_status:
+            status_message = await message.answer(bm.downloading_audio_status())
+
+        playlist = await get_spotify_playlist(source_url, max_items=PLAYLIST_MAX_ITEMS)
+        tracks = (playlist or {}).get("tracks") or []
+        if not playlist or not tracks:
+            await safe_delete_message(status_message)
+            status_message = None
+            await message.reply(bm.playlist_empty())
+            return
+
+        playlist_title = playlist.get("title") or "Spotify Playlist"
+        total_detected = int(playlist.get("total_count") or len(tracks))
+
+        await safe_delete_message(status_message)
+        status_message = None
+        if show_service_status:
+            status_message = await message.answer(
+                bm.playlist_started(playlist_title, len(tracks), total_detected),
+                parse_mode="HTML",
+            )
+
+        delivered_count = 0
+        for index, track in enumerate(tracks, start=1):
+            track_url = track.get("url") or track.get("source_url")
+            if not track_url:
+                continue
+            item_label = " - ".join(
+                v for v in (track.get("artists"), track.get("title")) if v and v != "Unknown artist"
+            ) or track.get("title")
+            if show_service_status:
+                await safe_edit_text(
+                    status_message,
+                    bm.playlist_item_progress(index, len(tracks), item_label),
+                    parse_mode="HTML",
+                )
+            ok = await process_spotify(
+                message,
+                direct_url=track_url,
+                preloaded_track=track,
+                suppress_delete=True,
+                skip_dedupe=True,
+            )
+            if ok is not False:
+                delivered_count += 1
+
+        if delivered_count > 0:
+            request_lease.mark_success()
+            user_settings = await load_user_settings(db, message)
+            await maybe_delete_user_message(message, user_settings.get("delete_message"))
+
+        await safe_delete_message(status_message)
+        status_message = None
+        if show_service_status:
+            finish_msg = await message.answer(
+                bm.playlist_finished(delivered_count, len(tracks)),
+                parse_mode="HTML",
+            )
+            await asyncio.sleep(2)
+            await safe_delete_message(finish_msg)
+    except SpotifyError as exc:
+        logging.warning("Spotify playlist metadata error: url=%s error=%s", source_url, exc)
+        await safe_delete_message(status_message)
+        status_message = None
+        await message.reply(bm.playlist_empty())
+    except asyncio.TimeoutError:
+        await safe_delete_message(status_message)
+        status_message = None
+        await handle_download_error(
+            message, business_id=business_id, text=bm.timeout_error()
+        )
+    except Exception as exc:
+        logging.exception("Spotify playlist download failed: error=%s", exc)
+        await safe_delete_message(status_message)
+        status_message = None
         await handle_download_error(message, business_id=business_id)
     finally:
         if request_lease is not None:

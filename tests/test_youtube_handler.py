@@ -412,3 +412,91 @@ async def test_download_youtube_mp3_callback_reports_backpressure(monkeypatch):
 
     youtube.handle_download_backpressure_error.assert_awaited_once()
     assert youtube.handle_download_backpressure_error.await_args.args[0] is rate_limit_error
+
+
+@pytest.mark.asyncio
+async def test_download_video_delivers_cached_file_id_without_calling_ytdlp(monkeypatch):
+    message = SimpleNamespace(
+        from_user=SimpleNamespace(id=7, username="tester", full_name="Tester"),
+        business_connection_id=None,
+        chat=SimpleNamespace(id=99, type="private"),
+        answer=AsyncMock(),
+        reply_video=AsyncMock(return_value=SimpleNamespace(video=SimpleNamespace(file_id="cached-vid-id"))),
+        reply=AsyncMock(),
+    )
+
+    monkeypatch.setattr(youtube, "get_message_text", lambda _m: "https://youtu.be/HLX7TCAGaP0?si=share")
+    monkeypatch.setattr(youtube, "should_skip_duplicate_business_message", AsyncMock(return_value=False))
+    monkeypatch.setattr(youtube, "react_to_message", AsyncMock())
+    monkeypatch.setattr(youtube, "send_analytics", AsyncMock())
+    monkeypatch.setattr(youtube, "load_user_settings", AsyncMock(return_value={
+        "captions": "off",
+        "delete_message": "off",
+        "info_buttons": "off",
+        "url_button": "on",
+        "audio_button": "on",
+        "as_document": "off",
+    }))
+    monkeypatch.setattr(youtube, "get_bot_url", AsyncMock(return_value="https://t.me/maxloadbot"))
+    monkeypatch.setattr(youtube.db, "get_file_id", AsyncMock(return_value="cached-vid-id"))
+    get_yt_mock = Mock(side_effect=AssertionError("yt-dlp must not be called on cache hit"))
+    monkeypatch.setattr(youtube, "get_youtube_video", get_yt_mock)
+    monkeypatch.setattr(youtube, "send_chat_action_if_needed", AsyncMock())
+    monkeypatch.setattr(youtube, "update_info", AsyncMock())
+
+    await youtube.download_video(message)
+
+    message.reply_video.assert_awaited_once()
+    assert message.reply_video.await_args.kwargs["video"] == "cached-vid-id"
+    # No "Downloading video..." status message should be sent when cached
+    message.answer.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_download_playlist_processes_all_entries_and_uses_cache(monkeypatch):
+    status_msg = SimpleNamespace(delete=AsyncMock())
+    message = SimpleNamespace(
+        from_user=SimpleNamespace(id=7, username="tester", full_name="Tester"),
+        business_connection_id=None,
+        chat=SimpleNamespace(id=99, type="private"),
+        answer=AsyncMock(return_value=status_msg),
+        reply_video=AsyncMock(return_value=SimpleNamespace(video=SimpleNamespace(file_id="cached-vid-id"))),
+        reply=AsyncMock(),
+    )
+    playlist_info = {
+        "id": "PL999",
+        "title": "My Video Playlist",
+        "total_count": 2,
+        "is_music": False,
+        "entries": [
+            {"id": "vid11111111", "title": "Video 1", "url": "https://www.youtube.com/watch?v=vid11111111"},
+            {"id": "vid22222222", "title": "Video 2", "url": "https://www.youtube.com/watch?v=vid22222222"},
+        ],
+    }
+
+    monkeypatch.setattr(youtube, "get_message_text", lambda _m: "https://www.youtube.com/playlist?list=PL999")
+    monkeypatch.setattr(youtube, "should_skip_duplicate_business_message", AsyncMock(return_value=False))
+    monkeypatch.setattr(youtube, "react_to_message", AsyncMock())
+    monkeypatch.setattr(youtube, "send_analytics", AsyncMock())
+    monkeypatch.setattr(youtube, "get_youtube_playlist", lambda _url, _max=20: playlist_info)
+    monkeypatch.setattr(youtube, "load_user_settings", AsyncMock(return_value={
+        "captions": "on",
+        "delete_message": "off",
+        "info_buttons": "off",
+        "url_button": "off",
+        "audio_button": "off",
+        "as_document": "off",
+    }))
+    monkeypatch.setattr(youtube, "get_bot_url", AsyncMock(return_value="https://t.me/maxloadbot"))
+    monkeypatch.setattr(youtube.db, "get_file_id", AsyncMock(side_effect=lambda k: f"fid-{k}"))
+    monkeypatch.setattr(youtube, "send_chat_action_if_needed", AsyncMock())
+    monkeypatch.setattr(youtube, "safe_edit_text", AsyncMock(return_value=True))
+    monkeypatch.setattr(youtube, "safe_delete_message", AsyncMock())
+    monkeypatch.setattr(youtube, "update_info", AsyncMock())
+    monkeypatch.setattr(youtube.asyncio, "sleep", AsyncMock())
+
+    await youtube.download_video(message)
+
+    assert message.reply_video.await_count == 2
+    assert message.reply_video.await_args_list[0].kwargs["video"] == "fid-https://www.youtube.com/watch?v=vid11111111"
+    assert message.reply_video.await_args_list[1].kwargs["video"] == "fid-https://www.youtube.com/watch?v=vid22222222"

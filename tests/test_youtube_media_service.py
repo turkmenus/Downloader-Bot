@@ -6,6 +6,7 @@ from services.platforms.youtube_media import (
     YTDLP_FORMAT_720,
     YouTubeMediaService,
     build_ytdlp_youtube_options,
+    is_youtube_playlist_url,
 )
 from tests.conftest import FakeYoutubeDL
 
@@ -169,3 +170,48 @@ def test_build_ytdlp_youtube_options_skips_missing_default_cookies_file(monkeypa
     options = build_ytdlp_youtube_options(skip_download=True)
 
     assert "cookiefile" not in options
+
+
+def test_is_youtube_playlist_url_distinguishes_playlists_from_radio_mixes():
+    assert is_youtube_playlist_url("https://www.youtube.com/playlist?list=PL123456") is True
+    assert is_youtube_playlist_url("https://music.youtube.com/playlist?list=OLAK5uy_123") is True
+    assert is_youtube_playlist_url("https://www.youtube.com/watch?v=abc12345678&list=PL123456") is True
+    assert is_youtube_playlist_url("https://music.youtube.com/watch?v=abc123&list=RDAMVMdemo") is False
+    assert is_youtube_playlist_url("https://www.youtube.com/watch?v=abc12345678") is False
+
+
+def test_get_youtube_playlist_extracts_flat_entries(tmp_path):
+    class PlaylistYoutubeDL:
+        def __init__(self, options):
+            self.options = options
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def extract_info(self, url, download):
+            assert download is False
+            assert self.options["extract_flat"] == "in_playlist"
+            assert self.options["noplaylist"] is False
+            return {
+                "id": "PL123",
+                "title": "Sample Playlist",
+                "playlist_count": 2,
+                "entries": [
+                    {"id": "vid11111111", "title": "First Video", "duration": 120},
+                    {"id": "vid22222222", "title": "Second Video", "duration": 150},
+                ],
+            }
+
+    service = _make_service(tmp_path, youtube_dl_factory=PlaylistYoutubeDL)
+    playlist = service.get_youtube_playlist("https://www.youtube.com/playlist?list=PL123", max_items=10)
+
+    assert playlist is not None
+    assert playlist["title"] == "Sample Playlist"
+    assert playlist["total_count"] == 2
+    assert [e["url"] for e in playlist["entries"]] == [
+        "https://www.youtube.com/watch?v=vid11111111",
+        "https://www.youtube.com/watch?v=vid22222222",
+    ]

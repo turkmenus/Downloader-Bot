@@ -148,10 +148,13 @@ async def process_soundcloud(message: types.Message, direct_url: Optional[str] =
         user_settings = await load_user_settings(db, message)
         bot_url = await get_bot_url(bot)
         bot_avatar = await get_bot_avatar_thumbnail(bot)
-        if show_service_status:
-            status_message = await message.answer(bm.downloading_audio_status())
-
         cache_key = build_audio_cache_key(source_url)
+        pre_cached_id = await db.get_file_id(cache_key)
+        if show_service_status:
+            status_message = await message.answer(
+                bm.uploading_status() if pre_cached_id else bm.downloading_audio_status()
+            )
+
         track: Optional[SoundCloudTrack] = None
 
         async def _edit_status(text: str) -> None:

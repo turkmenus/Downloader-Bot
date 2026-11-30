@@ -4,6 +4,7 @@ import re
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 from services.platforms.facebook_media import FACEBOOK_URL_REGEX, strip_facebook_url
+from services.platforms.spotify_media import strip_spotify_url
 
 
 _TRAILING_URL_PUNCTUATION = ".,;:!?)]}>\"'"
@@ -38,7 +39,7 @@ _SERVICE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "spotify",
         re.compile(
-            r"(https?://(?:(?:open|www)\.)?spotify\.com/(?:intl-[a-z]{2}/)?track/[A-Za-z0-9]+(?:\?\S*)?)",
+            r"(https?://(?:(?:open|www)\.)?spotify\.com/(?:intl-[a-z]{2}/)?(?:track|playlist|album)/[A-Za-z0-9]+(?:\?\S*)?)",
             re.IGNORECASE,
         ),
     ),
@@ -83,7 +84,9 @@ def canonicalize_supported_url(service: str, url: str) -> str:
         query = urlencode(keep)
     elif service == "facebook":
         return strip_facebook_url(cleaned)
-    elif service in {"soundcloud", "spotify"}:
+    elif service == "spotify":
+        return strip_spotify_url(cleaned)
+    elif service == "soundcloud":
         # Audio links keep meaningful path IDs/slugs; tracking lives in query/fragment.
         query = ""
     else:

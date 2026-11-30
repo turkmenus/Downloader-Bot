@@ -41,7 +41,10 @@ from handlers.utils import (
     with_message_logging,
 )
 from services.logger import logger as logging, summarize_text_for_log, summarize_url_for_log
-from services.media.delivery import send_cached_media_entries
+from services.media.delivery import (
+    send_cached_media_entries,
+    try_deliver_prefetched_cached_media,
+)
 from services.media.orchestration import (
     make_message_backpressure_handler,
     run_media_group_flow,
@@ -104,6 +107,20 @@ async def process_threads(message: types.Message, direct_url: Optional[str] = No
         await react_to_message(message, "🧵", business_id=business_id)
         user_settings = await load_user_settings(db, message)
         bot_url = await get_bot_url(bot)
+
+        prefetched = await try_deliver_prefetched_cached_media(
+            message,
+            db_service=db,
+            base_url=source_url,
+            service="threads",
+            caption=bm.captions(user_settings["captions"], None, bot_url),
+            reply_markup_fn=lambda: _threads_reply_markup(source_url, user_settings),
+            as_document=False,
+            on_after_send=lambda: maybe_delete_user_message(message, user_settings["delete_message"]),
+        )
+        if prefetched:
+            request_lease.mark_success()
+            return
 
         post = await threads_service.fetch_post(source_url)
         if not post:

@@ -23,6 +23,7 @@ from services.media.delivery import (
     make_video_or_document_senders,
     send_audio_with_thumbnail,
     send_cached_media_entries,
+    try_deliver_prefetched_cached_media,
 )
 from services.media.orchestration import run_single_media_flow
 from handlers.user import update_info
@@ -190,6 +191,53 @@ async def process_tiktok(message: types.Message, direct_url: Optional[str] = Non
             await message.reply(bm.tiktok_live_not_supported())
             return
 
+        user_settings = await load_user_settings(db, message)
+        as_document = user_settings.get("as_document") == "on"
+        variant_prefix = "doc" if as_document else "video"
+        pre_video_id = get_video_id_from_url(url)
+        if not pre_video_id and any(
+            h in (parsed_url.netloc or "").lower()
+            for h in ("vm.tiktok.com", "vt.tiktok.com", "vn.tiktok.com")
+        ):
+            expanded_pre = await process_tiktok_url_async(url)
+            pre_video_id = get_video_id_from_url(expanded_pre)
+
+        extra_tt_keys = (
+            [build_media_cache_key("tiktok", variant=f"{variant_prefix}:{pre_video_id}")]
+            if pre_video_id
+            else []
+        )
+        prefetched = await try_deliver_prefetched_cached_media(
+            message,
+            db_service=db,
+            base_url=url,
+            service="tiktok",
+            caption=bm.captions(user_settings["captions"], None, bot_url),
+            reply_markup_fn=lambda: kb.return_video_info_keyboard(
+                None,
+                None,
+                None,
+                None,
+                None,
+                url,
+                user_settings,
+                audio_callback_data=f"audio:tiktok:{pre_video_id}" if pre_video_id else None,
+                file_callback_data=(
+                    f"doc:tiktok:{pre_video_id}"
+                    if pre_video_id and not as_document
+                    else None
+                ),
+            ),
+            as_document=as_document,
+            extra_video_keys=extra_tt_keys,
+            on_after_send=lambda: maybe_delete_user_message(
+                message, user_settings["delete_message"]
+            ),
+        )
+        if prefetched:
+            request_lease.mark_success()
+            return
+
         retry_notice_sent = {"value": False}
 
         async def _on_retry_fetch(failed_attempt: int, total_attempts: int, _error):
@@ -205,8 +253,6 @@ async def process_tiktok(message: types.Message, direct_url: Optional[str] = Non
 
         data = await fetch_tiktok_data_with_retry(url, on_retry=_on_retry_fetch)
         images = data.get("data", {}).get("images", [])
-
-        user_settings = await load_user_settings(db, message)
 
         logging.debug(
             "TikTok content classification: has_images=%s is_profile=%s",

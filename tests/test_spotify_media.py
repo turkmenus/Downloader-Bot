@@ -37,6 +37,8 @@ class _FakeSpotifySession:
     [
         ("https://open.spotify.com/track/abc123?si=demo", ("track", "abc123")),
         ("https://open.spotify.com/intl-ua/track/abc123", ("track", "abc123")),
+        ("https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M?si=demo", ("playlist", "37i9dQZF1DXcBWIGoYBM5M")),
+        ("https://open.spotify.com/intl-tr/album/4aawyAB9vmqN3uQ7FjRGTy", ("album", "4aawyAB9vmqN3uQ7FjRGTy")),
         ("spotify:track:abc123", ("track", "abc123")),
         ("https://example.com/track/abc123", None),
     ],
@@ -80,3 +82,33 @@ async def test_oembed_track_keeps_track_title_when_page_description_names_album(
 
     assert track["title"] == "Never Gonna Give You Up"
     assert track["artists"] == "Rick Astley"
+
+
+@pytest.mark.asyncio
+async def test_embed_collection_parses_playlist_tracks():
+    class _FakeEmbedSession:
+        def get(self, url, **_kwargs):
+            assert url == "https://open.spotify.com/embed/playlist/PL123"
+            html_page = (
+                '<script id="__NEXT_DATA__" type="application/json">'
+                '{"props":{"pageProps":{"state":{"data":{"entity":{'
+                '"type":"playlist","name":"My Hits",'
+                '"coverArt":{"sources":[{"url":"https://i.scdn.co/image/ab67616d00001e02abcdef"}]},'
+                '"trackList":['
+                '{"uri":"spotify:track:TRK1","title":"Song One","subtitle":"Artist A,\\u00a0Artist B","duration":185000},'
+                '{"uri":"spotify:track:TRK2","title":"Song Two","subtitle":"Artist C","duration":210400}'
+                ']}}}}}}'
+                "</script>"
+            )
+            return _FakeResponse(html_page)
+
+    playlist = await spotify_media._get_embed_collection(_FakeEmbedSession(), "playlist", "PL123", 10)
+    assert playlist["title"] == "My Hits"
+    assert playlist["total_count"] == 2
+    assert len(playlist["tracks"]) == 2
+    assert playlist["tracks"][0]["spotify_id"] == "TRK1"
+    assert playlist["tracks"][0]["title"] == "Song One"
+    assert playlist["tracks"][0]["artists"] == "Artist A, Artist B"
+    assert playlist["tracks"][0]["duration"] == 185
+    assert playlist["tracks"][0]["url"] == "https://open.spotify.com/track/TRK1"
+    assert playlist["tracks"][0]["thumbnail"] == "https://i.scdn.co/image/ab67616d0000b273abcdef"
