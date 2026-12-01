@@ -14,7 +14,7 @@ _TWITTER_STATUS_RE = re.compile(
     re.IGNORECASE,
 )
 _SPOTIFY_ENTITY_RE = re.compile(
-    r"spotify\.com/(?:intl-[a-z]{2}/)?(track|album|playlist)/([A-Za-z0-9]+)",
+    r"spotify\.com/(?:intl-[a-z]{2}/)?(track|episode|album|playlist|show)/([A-Za-z0-9]+)",
     re.IGNORECASE,
 )
 
