@@ -12,6 +12,7 @@ from . import (
     soundcloud,
     pinterest,
     threads,
+    vimeo,
     guest,
 )
 from .admin_history_dialog import admin_history_dialog
@@ -31,6 +32,7 @@ router.include_routers(
     threads.router,
     soundcloud.router,
     pinterest.router,
+    vimeo.router,
     admin_history_dialog,
 )
 

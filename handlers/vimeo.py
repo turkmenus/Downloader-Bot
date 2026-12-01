@@ -1,0 +1,487 @@
+import asyncio
+import datetime
+import re
+from typing import Optional
+
+from aiogram import F, Router, types
+from aiogram.exceptions import TelegramBadRequest
+from aiogram.types import FSInputFile
+
+import keyboards as kb
+import messages as bm
+from app_context import bot, db, send_analytics
+from config import CHANNEL_ID, COBALT_API_KEY, COBALT_API_URL, MAX_FILE_SIZE, OUTPUT_DIR
+from handlers.deps import build_handler_dependencies
+from handlers.pinterest_inline import handle_pinterest_inline_query, send_inline_pinterest_media
+from handlers.request_dedupe import claim_message_request
+from handlers.user import update_info
+from handlers.utils import (
+    build_queue_busy_text,
+    build_rate_limit_text,
+    get_bot_avatar_thumbnail,
+    get_bot_url,
+    get_message_text,
+    handle_download_backpressure_error,
+    handle_download_error,
+    load_user_settings,
+    make_retry_status_notifier,
+    make_status_text_progress_updater,
+    maybe_delete_user_message,
+    react_to_message,
+    register_inline_send_handlers,
+    remove_file,
+    retry_async_operation,
+    safe_answer_inline_query,
+    safe_delete_message,
+    safe_edit_inline_media,
+    safe_edit_inline_text,
+    safe_edit_text,
+    send_chat_action_if_needed,
+    should_skip_duplicate_business_message,
+    with_inline_query_logging,
+    with_inline_send_logging,
+    with_message_logging,
+)
+from services.inline.service_icons import get_inline_service_icon
+from services.logger import logger as logging, summarize_text_for_log, summarize_url_for_log
+from services.media.audio_flow import run_audio_flow
+from services.media.audio_metadata import build_audio_filename, prepare_mp3_metadata
+from services.media.delivery import (
+    AUDIO_CACHE_VARIANT,
+    make_video_or_document_senders,
+    send_audio_with_thumbnail,
+    try_deliver_prefetched_cached_media,
+)
+from services.media.orchestration import (
+    make_message_backpressure_handler,
+    run_single_media_flow,
+)
+from services.platforms.vimeo_media import (
+    VIMEO_URL_REGEX,
+    DownloadError,
+    VimeoMediaService,
+    VimeoPost,
+    fetch_vimeo_oembed,
+    get_vimeo_preview_url,
+    parse_vimeo_post,
+    parse_vimeo_url,
+    strip_vimeo_url,
+)
+from utils.cobalt_client import fetch_cobalt_data
+from utils.download_manager import (
+    DownloadMetrics,
+    DownloadQueueBusyError,
+    DownloadRateLimitError,
+    DownloadTooLargeError,
+    log_download_metrics,
+)
+from utils.media_cache import build_media_cache_key
+
+logging = logging.bind(service="vimeo")
+
+router = Router()
+
+__all__ = [
+    "DownloadError",
+    "VIMEO_URL_REGEX",
+    "get_inline_service_icon",
+    "parse_vimeo_post",
+]
+
+
+class VimeoService(VimeoMediaService):
+    def __init__(self, output_dir: str) -> None:
+        super().__init__(
+            output_dir,
+            cobalt_api_url=COBALT_API_URL,
+            cobalt_api_key=COBALT_API_KEY,
+            fetch_cobalt_data_func=fetch_cobalt_data,
+            retry_async_operation_func=retry_async_operation,
+        )
+
+
+vimeo_service = VimeoService(OUTPUT_DIR)
+
+
+def _audio_callback_for_url(url: str) -> Optional[str]:
+    parsed = parse_vimeo_url(url)
+    if not parsed:
+        return None
+    video_id, privacy_hash = parsed
+    if privacy_hash:
+        return f"audio:vimeo:{video_id}:{privacy_hash}"
+    return f"audio:vimeo:{video_id}"
+
+
+@router.message(
+    F.text.regexp(VIMEO_URL_REGEX, mode="search") | F.caption.regexp(VIMEO_URL_REGEX, mode="search")
+)
+@router.business_message(
+    F.text.regexp(VIMEO_URL_REGEX, mode="search") | F.caption.regexp(VIMEO_URL_REGEX, mode="search")
+)
+@with_message_logging("vimeo", "message")
+async def process_vimeo(message: types.Message, direct_url: Optional[str] = None):
+    request_lease = None
+    try:
+        business_id = message.business_connection_id
+        text = get_message_text(message)
+        bot_url = await get_bot_url(bot)
+        if await should_skip_duplicate_business_message(message, bot, service_name="Vimeo", logger=logging):
+            return
+
+        if direct_url:
+            source_url = strip_vimeo_url(direct_url)
+        else:
+            url_match = re.search(VIMEO_URL_REGEX, text or "", re.IGNORECASE)
+            if not url_match:
+                return
+            source_url = strip_vimeo_url(url_match.group(0))
+
+        if parse_vimeo_url(source_url) is None:
+            return
+
+        request_lease = await claim_message_request(message, service="vimeo", url=source_url)
+        if request_lease is None:
+            return
+
+        logging.debug("Vimeo request: user_id=%s url=%s", message.from_user.id, summarize_url_for_log(source_url))
+        await send_analytics(user_id=message.from_user.id, chat_type=message.chat.type, action_name="vimeo_video")
+        await react_to_message(message, "\U0001F47E", business_id=business_id)
+        user_settings = await load_user_settings(db, message)
+        as_document = user_settings.get("as_document") == "on"
+        audio_cb = _audio_callback_for_url(source_url)
+
+        prefetched = await try_deliver_prefetched_cached_media(
+            message,
+            db_service=db,
+            base_url=source_url,
+            service="vimeo",
+            caption=bm.captions(user_settings["captions"], None, bot_url),
+            reply_markup_fn=lambda: kb.return_video_info_keyboard(
+                None, None, None, None, None, source_url, user_settings,
+                audio_callback_data=audio_cb,
+            ),
+            as_document=as_document,
+            on_after_send=lambda: maybe_delete_user_message(message, user_settings["delete_message"]),
+        )
+        if prefetched:
+            request_lease.mark_success()
+            return
+
+        post = await vimeo_service.fetch_post(source_url)
+        if not post or not post.media_list:
+            await handle_download_error(message, business_id=business_id)
+            return
+
+        if await process_vimeo_single_video(
+            message, post, source_url, bot_url, user_settings, business_id
+        ):
+            request_lease.mark_success()
+    except Exception as exc:
+        logging.exception(
+            "Error processing Vimeo message: user_id=%s text=%s error=%s",
+            message.from_user.id,
+            summarize_text_for_log(get_message_text(message)),
+            exc,
+        )
+        await handle_download_error(message)
+    finally:
+        if request_lease is not None:
+            request_lease.finish()
+        await update_info(message)
+
+
+async def process_vimeo_url(message: types.Message, url: Optional[str] = None):
+    await process_vimeo(message, direct_url=url)
+
+
+async def process_vimeo_single_video(
+    message: types.Message,
+    post: VimeoPost,
+    source_url: str,
+    bot_url: str,
+    user_settings: dict,
+    business_id: Optional[int],
+) -> bool:
+    media = post.media_list[0]
+    status_message: Optional[types.Message] = None
+    if business_id is None:
+        status_message = await message.answer(bm.downloading_video_status())
+
+    as_document = user_settings.get("as_document") == "on"
+    cache_file_type = "document" if as_document else "video"
+    cache_key = f"{source_url}#document" if as_document else source_url
+    timestamp = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
+    filename = f"{post.id}_{timestamp}_vimeo_video.mp4"
+    audio_cb = _audio_callback_for_url(source_url)
+
+    async def _edit_status(text: str) -> None:
+        await safe_edit_text(status_message, text)
+
+    on_progress = make_status_text_progress_updater("Vimeo video", _edit_status)
+    on_retry = make_retry_status_notifier(_edit_status, enabled=business_id is None)
+
+    def _reply_markup():
+        return kb.return_video_info_keyboard(
+            None, None, None, None, None, source_url, user_settings,
+            audio_callback_data=audio_cb,
+        )
+
+    async def _download_media():
+        metrics = await asyncio.wait_for(
+            vimeo_service.download_media(
+                media.url,
+                filename,
+                user_id=message.from_user.id,
+                chat_id=message.chat.id,
+                on_progress=on_progress,
+                on_retry=on_retry,
+            ),
+            timeout=480.0,
+        )
+        if not metrics and not post.use_ytdlp:
+            logging.info("Vimeo direct/Cobalt download failed, falling back to yt-dlp: url=%s", summarize_url_for_log(source_url))
+            metrics = await asyncio.wait_for(
+                vimeo_service.download_with_ytdlp(source_url, filename),
+                timeout=480.0,
+            )
+        return metrics
+
+    _send_cached, _send_downloaded, _extract_file_id = make_video_or_document_senders(
+        message,
+        caption=bm.captions(user_settings["captions"], post.description, bot_url),
+        reply_markup_fn=_reply_markup,
+        as_document=as_document,
+    )
+
+    async def _inspect_metrics(metrics: DownloadMetrics) -> bool:
+        log_download_metrics("vimeo_video", metrics)
+        if metrics.size >= MAX_FILE_SIZE:
+            await handle_download_error(message, business_id=business_id, text=bm.video_too_large())
+            return False
+        return True
+
+    _handle_backpressure = make_message_backpressure_handler(
+        message,
+        business_id,
+        build_rate_limit_text=build_rate_limit_text,
+        build_queue_busy_text=build_queue_busy_text,
+        handle_download_error=handle_download_error,
+    )
+
+    sent_message = await run_single_media_flow(
+        cache_key=cache_key,
+        cache_file_type=cache_file_type,
+        db_service=db,
+        upload_status_text=bm.uploading_status(),
+        upload_action="upload_document" if as_document else "upload_video",
+        update_status=_edit_status,
+        send_chat_action=lambda action: send_chat_action_if_needed(bot, message.chat.id, action, business_id),
+        send_cached=_send_cached,
+        download_media=_download_media,
+        send_downloaded=_send_downloaded,
+        extract_file_id=_extract_file_id,
+        cleanup_path=remove_file,
+        delete_status_message=lambda: safe_delete_message(status_message),
+        on_missing_media=lambda: handle_download_error(message, business_id=business_id),
+        on_after_send=lambda: maybe_delete_user_message(message, user_settings["delete_message"]),
+        inspect_metrics=_inspect_metrics,
+        on_rate_limit=_handle_backpressure,
+        on_queue_busy=_handle_backpressure,
+        user_id=message.from_user.id if message.from_user else None,
+        chat_id=message.chat.id,
+        chat_type=getattr(message.chat, "type", None),
+        service="vimeo",
+        url=source_url,
+    )
+    return sent_message is not None
+
+
+@router.callback_query(F.data.startswith("audio:vimeo:"))
+async def download_vimeo_mp3_callback(call: types.CallbackQuery):
+    if not call.message:
+        await call.answer(bm.open_bot_for_audio(), show_alert=True)
+        return
+
+    await call.answer()
+    business_id = call.message.business_connection_id
+    show_service_status = business_id is None
+    status_message: Optional[types.Message] = None
+    if show_service_status:
+        status_message = await call.message.answer(bm.downloading_audio_status())
+
+    parts = (call.data or "").split(":")
+    video_id = parts[2] if len(parts) >= 3 else ""
+    privacy_hash = parts[3] if len(parts) >= 4 else None
+    source_url = (
+        f"https://vimeo.com/{video_id}/{privacy_hash}"
+        if privacy_hash
+        else f"https://vimeo.com/{video_id}"
+    )
+
+    try:
+        bot_url = await get_bot_url(bot)
+        bot_avatar = await get_bot_avatar_thumbnail(bot)
+        oembed = await fetch_vimeo_oembed(source_url)
+        title = oembed.get("title") or f"Vimeo {video_id}"
+        artist = oembed.get("author_name") or "Vimeo"
+        duration = oembed.get("duration") if isinstance(oembed.get("duration"), (int, float)) else None
+        thumb_url = oembed.get("thumbnail_url")
+        cache_key = build_media_cache_key(source_url, variant=AUDIO_CACHE_VARIANT)
+        base_name = f"{video_id}_vimeo_audio"
+
+        async def _send_cached(file_id: str):
+            await safe_edit_text(status_message, bm.uploading_status())
+            await send_chat_action_if_needed(bot, call.message.chat.id, "upload_audio", business_id)
+            return await send_audio_with_thumbnail(
+                call.message.reply_audio,
+                audio=file_id,
+                title=title,
+                performer=artist,
+                caption=bm.captions(None, None, bot_url),
+                bot_url=bot_url,
+                duration=duration,
+                parse_mode="HTML",
+            )
+
+        async def _download_audio():
+            return await retry_async_operation(
+                lambda: vimeo_service.download_audio_with_ytdlp(
+                    source_url,
+                    base_name,
+                    max_filesize=MAX_FILE_SIZE - 1,
+                ),
+                attempts=2,
+                delay_seconds=2.0,
+                should_retry_result=lambda result: result is None,
+            )
+
+        async def _prepare_metadata(path: str):
+            return await prepare_mp3_metadata(
+                path,
+                {
+                    "title": title,
+                    "artists": artist,
+                    "thumbnail": thumb_url,
+                    "source_url": source_url,
+                },
+            )
+
+        async def _send_downloaded(path: str, prepared_metadata):
+            await safe_edit_text(status_message, bm.uploading_status())
+            await send_chat_action_if_needed(bot, call.message.chat.id, "upload_audio", business_id)
+            thumb = (
+                FSInputFile(str(prepared_metadata.thumbnail_path), filename="cover.jpg")
+                if prepared_metadata.thumbnail_path
+                else bot_avatar
+            )
+            return await send_audio_with_thumbnail(
+                call.message.reply_audio,
+                audio=FSInputFile(path, filename=build_audio_filename(title)),
+                title=title,
+                performer=artist,
+                caption=bm.captions(None, None, bot_url),
+                audio_path=path,
+                bot_avatar=thumb,
+                bot_url=bot_url,
+                duration=duration,
+                embed_thumbnail=False,
+                parse_mode="HTML",
+            )
+
+        await run_audio_flow(
+            cache_key=cache_key,
+            db_service=db,
+            send_cached=_send_cached,
+            download_audio=_download_audio,
+            on_missing_audio=lambda: handle_download_error(call.message, business_id=business_id),
+            max_file_size=MAX_FILE_SIZE,
+            on_too_large=lambda: call.message.reply(bm.audio_too_large()),
+            prepare_metadata=_prepare_metadata,
+            send_downloaded=_send_downloaded,
+            cleanup_path=remove_file,
+            user_id=call.from_user.id if call.from_user else None,
+            chat_id=call.message.chat.id,
+            chat_type=getattr(call.message.chat, "type", None),
+            service="vimeo",
+            url=source_url,
+            title=title,
+        )
+    except (DownloadRateLimitError, DownloadQueueBusyError, DownloadTooLargeError) as exc:
+        await handle_download_backpressure_error(
+            exc,
+            message=call.message,
+            show_service_status=show_service_status,
+            too_large_text=bm.audio_too_large(),
+        )
+    except Exception as exc:
+        logging.exception("Error downloading Vimeo MP3: url=%s error=%s", summarize_url_for_log(source_url), exc)
+        await handle_download_error(call.message, business_id=business_id)
+    finally:
+        await safe_delete_message(status_message)
+
+
+@router.inline_query(F.query.regexp(VIMEO_URL_REGEX, mode="search"))
+@with_inline_query_logging("vimeo", "inline_query")
+async def inline_vimeo_query(query: types.InlineQuery):
+    deps = build_handler_dependencies(bot=bot, db=db, send_analytics=send_analytics)
+    await handle_pinterest_inline_query(
+        query,
+        deps=deps,
+        pinterest_service=vimeo_service,
+        pinterest_url_regex=VIMEO_URL_REGEX,
+        strip_pinterest_url=strip_vimeo_url,
+        channel_id=CHANNEL_ID,
+        service_key="vimeo",
+        service_name="Vimeo",
+        analytics_action="inline_vimeo_video",
+        get_preview_url=get_vimeo_preview_url,
+        get_bot_url_fn=get_bot_url,
+        safe_answer_inline_query_fn=safe_answer_inline_query,
+    )
+
+
+@with_inline_send_logging("vimeo", "inline_send")
+async def _send_inline_vimeo_video(
+    *,
+    token: str,
+    inline_message_id: str,
+    actor_name: str,
+    actor_user_id: int,
+    request_event_id: str,
+    duplicate_handler: str,
+) -> None:
+    deps = build_handler_dependencies(bot=bot, db=db, send_analytics=send_analytics)
+    await send_inline_pinterest_media(
+        token=token,
+        inline_message_id=inline_message_id,
+        actor_name=actor_name,
+        actor_user_id=actor_user_id,
+        request_event_id=request_event_id,
+        duplicate_handler=duplicate_handler,
+        deps=deps,
+        pinterest_service=vimeo_service,
+        channel_id=CHANNEL_ID,
+        max_file_size=MAX_FILE_SIZE,
+        service_key="vimeo",
+        service_name="Vimeo",
+        get_bot_url_fn=get_bot_url,
+        safe_edit_inline_media_fn=safe_edit_inline_media,
+        safe_edit_inline_text_fn=safe_edit_inline_text,
+    )
+
+
+chosen_inline_vimeo_result, send_inline_vimeo_video_callback = (
+    register_inline_send_handlers(
+        router,
+        service="vimeo",
+        result_prefix="vimeo_inline:",
+        callback_prefix="inline:vimeo:",
+        send_fn=_send_inline_vimeo_video,
+        missing_inline_message_warning=(
+            "Chosen inline Vimeo result is missing inline_message_id"
+        ),
+        chosen_handler_name="chosen_inline_vimeo_result",
+        callback_handler_name="send_inline_vimeo_video_callback",
+    )
+)

@@ -1,11 +1,12 @@
-SERVICE_ORDER = ["Instagram", "Facebook", "Threads", "TikTok", "YouTube", "SoundCloud", "Spotify", "Pinterest", "Twitter", "Other"]
-SERVICE_COLORS = ["#6C5DD3", "#1877F2", "#222222", "#FF6B6B", "#28C76F", "#FF8800", "#1DB954", "#E60023", "#00CFE8", "#FFA500"]
+SERVICE_ORDER = ["Instagram", "Facebook", "Threads", "TikTok", "YouTube", "Vimeo", "SoundCloud", "Spotify", "Pinterest", "Twitter", "Other"]
+SERVICE_COLORS = ["#6C5DD3", "#1877F2", "#222222", "#FF6B6B", "#28C76F", "#1AB7EA", "#FF8800", "#1DB954", "#E60023", "#00CFE8", "#FFA500"]
 SERVICE_EMOJI = {
     "Instagram": "📸",
     "Facebook": "📘",
     "Threads": "🧵",
     "TikTok": "🎵",
     "YouTube": "▶️",
+    "Vimeo": "🎬",
     "SoundCloud": "🎧",
     "Spotify": "🟢",
     "Pinterest": "📌",
@@ -18,6 +19,7 @@ SERVICE_DISPLAY_NAMES = {
     "threads": "Threads",
     "tiktok": "TikTok",
     "youtube": "YouTube",
+    "vimeo": "Vimeo",
     "soundcloud": "SoundCloud",
     "spotify": "Spotify",
     "pinterest": "Pinterest",

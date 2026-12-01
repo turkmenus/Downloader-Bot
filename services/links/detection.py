@@ -5,6 +5,7 @@ from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 from services.platforms.facebook_media import FACEBOOK_URL_REGEX, strip_facebook_url
 from services.platforms.spotify_media import strip_spotify_url
+from services.platforms.vimeo_media import VIMEO_URL_REGEX, strip_vimeo_url
 
 
 _TRAILING_URL_PUNCTUATION = ".,;:!?)]}>\"'"
@@ -55,6 +56,10 @@ _SERVICE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         "twitter",
         re.compile(r"(https?://(www\.)?(twitter|x)\.com/\S+|https?://t\.co/\S+)", re.IGNORECASE),
     ),
+    (
+        "vimeo",
+        re.compile(VIMEO_URL_REGEX, re.IGNORECASE),
+    ),
 )
 
 
@@ -86,6 +91,8 @@ def canonicalize_supported_url(service: str, url: str) -> str:
         return strip_facebook_url(cleaned)
     elif service == "spotify":
         return strip_spotify_url(cleaned)
+    elif service == "vimeo":
+        return strip_vimeo_url(cleaned)
     elif service == "soundcloud":
         # Audio links keep meaningful path IDs/slugs; tracking lives in query/fragment.
         query = ""

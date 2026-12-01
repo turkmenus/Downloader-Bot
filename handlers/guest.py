@@ -70,6 +70,10 @@ def _get_service_sender(service: str):
         from handlers.threads import _send_inline_threads_media
 
         return _send_inline_threads_media
+    if service == "vimeo":
+        from handlers.vimeo import _send_inline_vimeo_video
+
+        return _send_inline_vimeo_video
     return None
 
 
