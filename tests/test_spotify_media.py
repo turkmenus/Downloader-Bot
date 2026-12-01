@@ -112,3 +112,44 @@ async def test_embed_collection_parses_playlist_tracks():
     assert playlist["tracks"][0]["duration"] == 185
     assert playlist["tracks"][0]["url"] == "https://open.spotify.com/track/TRK1"
     assert playlist["tracks"][0]["thumbnail"] == "https://i.scdn.co/image/ab67616d0000b273abcdef"
+
+
+@pytest.mark.asyncio
+async def test_parse_and_embed_episode_extracts_direct_audio_urls():
+    assert spotify_media.parse_spotify_url(
+        "https://open.spotify.com/intl-tr/episode/7p1yx8SBLwt35YXkFU3uW9?si=abc"
+    ) == ("episode", "7p1yx8SBLwt35YXkFU3uW9")
+    assert spotify_media.parse_spotify_url(
+        "https://open.spotify.com/show/2MAi0BvDc6GTFvKFPXnkCL"
+    ) == ("show", "2MAi0BvDc6GTFvKFPXnkCL")
+
+    class _FakeEpisodeSession:
+        def get(self, url, **_kwargs):
+            assert url == "https://open.spotify.com/embed/episode/EP123"
+            html_page = (
+                '<script id="__NEXT_DATA__" type="application/json">'
+                '{"props":{"pageProps":{"state":{"data":{'
+                '"entity":{'
+                '"type":"episode","title":"Nutuk Bölüm 1","subtitle":"Her Gün 10 Dakika Nutuk",'
+                '"duration":612000,"releaseDate":{"isoString":"2025-10-29T00:00:00Z"},'
+                '"relatedEntityCoverArt":[{"url":"https://image-cdn.spotifycdn.com/cover640","maxWidth":640,"maxHeight":640}]'
+                '},'
+                '"defaultAudioFileObject":{'
+                '"passthroughUrl":"https://cdn.example.com/nutuk1.mp3",'
+                '"url":["https://audio4-fa.scdn.co/audio/abc123"]'
+                '}'
+                '}}}}}'
+                "</script>"
+            )
+            return _FakeResponse(html_page)
+
+    ep = await spotify_media._get_embed_episode(_FakeEpisodeSession(), "EP123")
+    assert ep["kind"] == "episode"
+    assert ep["title"] == "Nutuk Bölüm 1"
+    assert ep["artists"] == "Her Gün 10 Dakika Nutuk"
+    assert ep["duration"] == 612
+    assert ep["thumbnail"] == "https://image-cdn.spotifycdn.com/cover640"
+    assert ep["direct_audio_urls"] == [
+        "https://cdn.example.com/nutuk1.mp3",
+        "https://audio4-fa.scdn.co/audio/abc123",
+    ]

@@ -65,6 +65,8 @@ from services.media.delivery import (
 )
 from services.platforms.spotify_media import (
     SpotifyError,
+    download_direct_audio_as_mp3,
+    find_podcast_rss_audio_url,
     get_spotify_playlist,
     get_spotify_track,
     parse_spotify_url,
@@ -78,9 +80,64 @@ from utils.download_manager import (
 
 logging = logging.bind(service="spotify")
 
-SPOTIFY_URL_REGEX = r"https?://(?:(?:open|www)\.)?spotify\.com/(?:intl-[a-z]{2}/)?(?:track|playlist|album)/[A-Za-z0-9]+(?:\?\S*)?"
+SPOTIFY_URL_REGEX = r"https?://(?:(?:open|www)\.)?spotify\.com/(?:intl-[a-z]{2}/)?(?:track|episode|playlist|album|show)/[A-Za-z0-9]+(?:\?\S*)?"
 
 router = Router()
+
+
+async def _download_spotify_audio_for_track(
+    track: dict,
+    *,
+    base_name: str,
+    metrics_source: str,
+    youtube_track: dict | None = None,
+):
+    direct_urls = list(track.get("direct_audio_urls") or [])
+    if direct_urls:
+        metrics = await download_direct_audio_as_mp3(
+            direct_urls,
+            base_name,
+            max_file_size=MAX_FILE_SIZE,
+        )
+        if metrics is not None:
+            return metrics
+
+    if track.get("kind") == "episode":
+        rss_url = await find_podcast_rss_audio_url(
+            track.get("album") or track.get("artists"),
+            track.get("title"),
+        )
+        if rss_url:
+            metrics = await download_direct_audio_as_mp3(
+                [rss_url],
+                base_name,
+                max_file_size=MAX_FILE_SIZE,
+            )
+            if metrics is not None:
+                return metrics
+
+    resolved_yt = youtube_track
+    if not resolved_yt or not resolved_yt.get("webpage_url"):
+        query = " - ".join(
+            value
+            for value in (track.get("artists"), track.get("title"))
+            if value and value != "Unknown artist"
+        )
+        resolved_yt = await asyncio.to_thread(search_youtube_track, query)
+    if not resolved_yt or not resolved_yt.get("webpage_url"):
+        return None
+
+    return await retry_async_operation(
+        lambda: download_mp3_with_ytdlp_metrics(
+            resolved_yt["webpage_url"],
+            base_name,
+            metrics_source,
+            max_filesize=MAX_FILE_SIZE - 1,
+        ),
+        attempts=3,
+        delay_seconds=2.0,
+        should_retry_result=lambda result: result is None,
+    )
 
 
 def _extract_spotify_url(text: str) -> str | None:
@@ -114,7 +171,7 @@ async def process_spotify(
         return
 
     parsed_entity = parse_spotify_url(source_url)
-    if not skip_dedupe and parsed_entity and parsed_entity[0] in {"playlist", "album"}:
+    if not skip_dedupe and parsed_entity and parsed_entity[0] in {"playlist", "album", "show"}:
         await process_spotify_playlist(message, direct_url=source_url)
         return
 
@@ -180,14 +237,19 @@ async def process_spotify(
 
         async def _fetch_track() -> bool:
             nonlocal track, youtube_track
-            if track is None:
+            if track is None or track.get("needs_fetch"):
                 track = await get_spotify_track(source_url)
+            if track.get("kind") == "episode" and track.get("direct_audio_urls"):
+                return True
             query = " - ".join(
                 value
                 for value in (track.get("artists"), track.get("title"))
                 if value and value != "Unknown artist"
             )
             youtube_track = await asyncio.to_thread(search_youtube_track, query)
+            if track.get("kind") == "episode":
+                # Episode still has podcast RSS fallback even if YouTube search misses.
+                return True
             if not youtube_track or not youtube_track.get("webpage_url"):
                 await message.reply(bm.spotify_source_not_found())
                 return False
@@ -195,16 +257,11 @@ async def process_spotify(
 
         async def _download_audio():
             base_name = f"{track['spotify_id']}_spotify_audio"
-            return await retry_async_operation(
-                lambda: download_mp3_with_ytdlp_metrics(
-                    youtube_track["webpage_url"],
-                    base_name,
-                    "spotify_audio_mp3",
-                    max_filesize=MAX_FILE_SIZE - 1,
-                ),
-                attempts=3,
-                delay_seconds=2.0,
-                should_retry_result=lambda result: result is None,
+            return await _download_spotify_audio_for_track(
+                track,
+                base_name=base_name,
+                metrics_source="spotify_audio_mp3",
+                youtube_track=youtube_track,
             )
 
         async def _prepare_metadata(path: str):
@@ -492,7 +549,7 @@ async def inline_spotify_query(query: types.InlineQuery):
             return
 
         parsed = parse_spotify_url(source_url)
-        if not parsed or parsed[0] != "track":
+        if not parsed or parsed[0] not in {"track", "episode"}:
             await query.answer([], cache_time=1, is_personal=True)
             return
 
@@ -507,7 +564,7 @@ async def inline_spotify_query(query: types.InlineQuery):
         results = [
             types.InlineQueryResultArticle(
                 id=f"spotify_inline:{token}",
-                title="Spotify Audio",
+                title="Spotify Episode" if parsed[0] == "episode" else "Spotify Audio",
                 description=title_label,
                 thumbnail_url=track.get("thumbnail") or get_inline_service_icon("spotify"),
                 input_message_content=types.InputTextMessageContent(
@@ -565,7 +622,7 @@ async def _send_inline_spotify_audio(
     try:
         source_url = request.source_url
         parsed = parse_spotify_url(source_url)
-        if not parsed or parsed[0] != "track" or not CHANNEL_ID:
+        if not parsed or parsed[0] not in {"track", "episode"} or not CHANNEL_ID:
             reset_inline_video_request(token)
             await _edit_inline_status(bm.something_went_wrong(), with_retry_button=True)
             return
@@ -583,6 +640,8 @@ async def _send_inline_spotify_audio(
         async def _fetch_track():
             nonlocal track, youtube_track
             track = await get_spotify_track(source_url)
+            if track.get("kind") == "episode" and track.get("direct_audio_urls"):
+                return track
             query_str = " - ".join(
                 value for value in (track.get("artists"), track.get("title")) if value
             )
@@ -590,6 +649,8 @@ async def _send_inline_spotify_audio(
                 asyncio.to_thread(search_youtube_track, query_str),
                 timeout=45.0,
             )
+            if track.get("kind") == "episode":
+                return track
             if not youtube_track or not youtube_track.get("webpage_url"):
                 await _edit_inline_status(bm.spotify_source_not_found(), with_retry_button=True)
                 return None
@@ -598,16 +659,11 @@ async def _send_inline_spotify_audio(
         async def _download_audio():
             await _edit_inline_status(bm.downloading_audio_status())
             base_name = f"{track['spotify_id']}_spotify_inline_audio"
-            return await retry_async_operation(
-                lambda: download_mp3_with_ytdlp_metrics(
-                    youtube_track["webpage_url"],
-                    base_name,
-                    "spotify_inline_audio_mp3",
-                    max_filesize=MAX_FILE_SIZE - 1,
-                ),
-                attempts=3,
-                delay_seconds=2.0,
-                should_retry_result=lambda result: result is None,
+            return await _download_spotify_audio_for_track(
+                track,
+                base_name=base_name,
+                metrics_source="spotify_inline_audio_mp3",
+                youtube_track=youtube_track,
             )
 
         async def _on_missing_audio():

@@ -382,7 +382,7 @@ async def handle_guest_message(
 
     sender_func = _get_service_sender(service)
     is_collection_link = (
-        (service == "spotify" and any(k in url.lower() for k in ("/playlist/", "/album/")))
+        (service == "spotify" and any(k in url.lower() for k in ("/playlist/", "/album/", "/show/")))
         or (service == "youtube" and is_youtube_playlist_url(url))
     )
     if sender_func is None or is_collection_link:

@@ -194,3 +194,65 @@ async def test_process_spotify_playlist_batches_waves_and_supports_stop(monkeypa
     assert message.reply_audio.await_count == 3
     edited_texts = [call.args[1] for call in safe_edit_mock.await_args_list]
     assert any("⏸" in text and "1/2" in text for text in edited_texts)
+
+
+@pytest.mark.asyncio
+async def test_process_spotify_episode_uses_direct_audio_without_youtube_search(monkeypatch, tmp_path):
+    mp3_file = tmp_path / "nutuk_ep.mp3"
+    mp3_file.write_bytes(b"ID3" + b"\x00" * 128)
+    status_msg = SimpleNamespace(delete=AsyncMock())
+    message = SimpleNamespace(
+        from_user=SimpleNamespace(id=7, username="tester", full_name="Tester"),
+        business_connection_id=None,
+        chat=SimpleNamespace(id=99, type="private"),
+        answer=AsyncMock(return_value=status_msg),
+        reply_audio=AsyncMock(
+            return_value=SimpleNamespace(audio=SimpleNamespace(file_id="ep-file-id"))
+        ),
+        reply=AsyncMock(),
+    )
+    episode_meta = {
+        "id": "spotify:episode:EPNUTUK1",
+        "spotify_id": "EPNUTUK1",
+        "kind": "episode",
+        "title": "Nutuk Bölüm 1",
+        "artists": "Her Gün 10 Dakika Nutuk",
+        "album": "Her Gün 10 Dakika Nutuk",
+        "duration": 600,
+        "thumbnail": None,
+        "url": "https://open.spotify.com/episode/EPNUTUK1",
+        "source_url": "https://open.spotify.com/episode/EPNUTUK1",
+        "direct_audio_urls": ["https://audio4-fa.scdn.co/audio/nutuk1"],
+    }
+    direct_metrics = SimpleNamespace(path=str(mp3_file), size=131, elapsed=0.5)
+
+    monkeypatch.setattr(spotify, "should_skip_duplicate_business_message", AsyncMock(return_value=False))
+    monkeypatch.setattr(spotify, "react_to_message", AsyncMock())
+    monkeypatch.setattr(spotify, "send_analytics", AsyncMock())
+    monkeypatch.setattr(spotify, "load_user_settings", AsyncMock(return_value={"captions": "off", "delete_message": "off"}))
+    monkeypatch.setattr(spotify, "get_bot_url", AsyncMock(return_value="https://t.me/wideougratbot"))
+    monkeypatch.setattr(spotify, "get_bot_avatar_thumbnail", AsyncMock(return_value=None))
+    monkeypatch.setattr(spotify.db, "get_file_id", AsyncMock(return_value=None))
+    monkeypatch.setattr(spotify.db, "add_file", AsyncMock())
+    monkeypatch.setattr(spotify, "get_spotify_track", AsyncMock(return_value=episode_meta))
+    monkeypatch.setattr(spotify, "download_direct_audio_as_mp3", AsyncMock(return_value=direct_metrics))
+    yt_search_mock = AsyncMock(side_effect=AssertionError("YouTube search should not run when direct episode audio works"))
+    monkeypatch.setattr(spotify, "search_youtube_track", yt_search_mock)
+    monkeypatch.setattr(
+        spotify,
+        "prepare_mp3_metadata",
+        AsyncMock(return_value=SimpleNamespace(thumbnail_path=None, cleanup=lambda: None)),
+    )
+    monkeypatch.setattr(spotify, "send_chat_action_if_needed", AsyncMock())
+    monkeypatch.setattr(spotify, "safe_edit_text", AsyncMock(return_value=True))
+    monkeypatch.setattr(spotify, "safe_delete_message", AsyncMock())
+    monkeypatch.setattr(spotify, "remove_file", AsyncMock())
+    monkeypatch.setattr(spotify, "update_info", AsyncMock())
+
+    await spotify.process_spotify(
+        message, direct_url="https://open.spotify.com/episode/EPNUTUK1?si=xyz"
+    )
+
+    spotify.download_direct_audio_as_mp3.assert_awaited_once()
+    message.reply_audio.assert_awaited_once()
+    assert message.reply_audio.await_args.kwargs["title"] == "Nutuk Bölüm 1"
