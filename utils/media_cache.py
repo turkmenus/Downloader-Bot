@@ -204,6 +204,22 @@ def build_cache_key_aliases(key: str | None) -> list[str]:
             _add(f"https://{th_host}{norm_path}{query}{suffix}")
         return aliases
 
+    if host in {"vimeo.com", "www.vimeo.com", "m.vimeo.com", "player.vimeo.com"} and "progressive_redirect" not in path.lower():
+        vm = re.search(r"/(?:video/|videos/)?(\d+)(?:/([a-fA-F0-9]{6,32}))?/?$", path)
+        if vm:
+            vid = vm.group(1)
+            q_hash = ((parse_qs(parsed.query or "").get("h") or [""])[0]).strip()
+            vhash = vm.group(2) or (q_hash if re.fullmatch(r"[a-fA-F0-9]{6,32}", q_hash) else "")
+            if vhash:
+                _add(f"https://vimeo.com/{vid}/{vhash}{suffix}")
+                _add(f"https://www.vimeo.com/{vid}/{vhash}{suffix}")
+                _add(f"https://player.vimeo.com/video/{vid}?h={vhash}{suffix}")
+            else:
+                _add(f"https://vimeo.com/{vid}{suffix}")
+                _add(f"https://www.vimeo.com/{vid}{suffix}")
+                _add(f"https://player.vimeo.com/video/{vid}{suffix}")
+            return aliases
+
     if host and path and path != "/":
         stripped_base = base.rstrip("/")
         _add(f"{stripped_base}{suffix}")
