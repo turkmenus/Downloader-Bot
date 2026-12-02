@@ -9,6 +9,9 @@ services:
     environment:
       BOT_TOKEN: ${BOT_TOKEN:?BOT_TOKEN is required}
       ADMIN_ID: ${ADMIN_ID:?ADMIN_ID is required}
+      CHANNEL_ID: ${CHANNEL_ID:-}
+      PLAYLIST_BATCH_SIZE: ${PLAYLIST_BATCH_SIZE:-20}
+      PLAYLIST_MAX_ITEMS: ${PLAYLIST_MAX_ITEMS:-500}
       CUSTOM_API_URL: ${CUSTOM_API_URL:-http://tg-bot-api:8081}
       DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://bot_user:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/downloader_bot}
       YTDLP_YOUTUBE_COOKIES_FILE: ${YTDLP_YOUTUBE_COOKIES_FILE:-cookies/youtube.txt}
