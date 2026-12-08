@@ -34,6 +34,7 @@ _ALBUM_SERVICES = {
     "soundcloud",
     "youtube",
     "vimeo",
+    "vk",
 }
 
 
@@ -142,6 +143,11 @@ async def _process_supported_link(message: types.Message, service: str, url: str
     if service == "vimeo":
         from handlers import vimeo
         await vimeo.process_vimeo_url(message, url=url)
+        return
+
+    if service == "vk":
+        from handlers import vk
+        await vk.process_vk_url(message, url=url)
 
 
 def _has_multiple_supported_links(message: types.Message) -> bool:

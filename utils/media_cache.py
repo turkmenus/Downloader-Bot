@@ -220,6 +220,32 @@ def build_cache_key_aliases(key: str | None) -> list[str]:
                 _add(f"https://player.vimeo.com/video/{vid}{suffix}")
             return aliases
 
+    if host in {
+        "vkvideo.ru",
+        "www.vkvideo.ru",
+        "m.vkvideo.ru",
+        "vk.com",
+        "www.vk.com",
+        "m.vk.com",
+        "vk.ru",
+        "www.vk.ru",
+        "m.vk.ru",
+    }:
+        from services.platforms.vk_media import parse_vk_url
+
+        parsed_vk = parse_vk_url(base)
+        if parsed_vk:
+            vk_kind, vk_id, vk_key = parsed_vk
+            key_query = f"?list={vk_key}" if vk_key else ""
+            _add(f"https://vkvideo.ru/{vk_kind}{vk_id}{key_query}{suffix}")
+            _add(f"https://vk.com/{vk_kind}{vk_id}{key_query}{suffix}")
+            _add(f"https://vk.ru/{vk_kind}{vk_id}{key_query}{suffix}")
+            if vk_key:
+                _add(f"https://vkvideo.ru/{vk_kind}{vk_id}{suffix}")
+                _add(f"https://vk.com/{vk_kind}{vk_id}{suffix}")
+                _add(f"https://vk.ru/{vk_kind}{vk_id}{suffix}")
+            return aliases
+
     if host and path and path != "/":
         stripped_base = base.rstrip("/")
         _add(f"{stripped_base}{suffix}")

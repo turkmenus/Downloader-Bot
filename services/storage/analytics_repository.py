@@ -75,6 +75,10 @@ class AnalyticsRepositoryMixin:
             return "Threads"
         if "youtube" in lower:
             return "YouTube"
+        if "vimeo" in lower:
+            return "Vimeo"
+        if lower == "vk" or lower.startswith("vk_") or "inline_vk" in lower:
+            return "VK"
         if "soundcloud" in lower:
             return "SoundCloud"
         if "spotify" in lower:
