@@ -697,8 +697,43 @@ class ResilientDownloader:
             ) from exc
         return str(target_path)
 
+    def _probe_via_range_get(self, url: str, headers: Mapping[str, str]) -> tuple[int, bool]:
+        """Fallback 1-byte Range GET probe for CDNs (such as VK) that reject HEAD."""
+        client = self._get_session()
+        range_headers = dict(headers)
+        range_headers["Range"] = "bytes=0-0"
+        try:
+            with client.stream(
+                "GET",
+                url,
+                headers=range_headers,
+                timeout=max(10.0, float(self.config.head_timeout) * 3.0),
+            ) as response:
+                if response.status_code == 206:
+                    content_range = response.headers.get("content-range") or ""
+                    if "/" in content_range:
+                        raw_total = content_range.rsplit("/", 1)[-1].strip()
+                        if raw_total.isdigit():
+                            total_size = int(raw_total)
+                            logging.debug(
+                                "Range GET probe successful: url=%s size=%s supports_range=True",
+                                url,
+                                total_size,
+                            )
+                            return total_size, True
+                elif response.status_code == 200:
+                    raw_size = response.headers.get("content-length") or "0"
+                    total_size = int(raw_size) if raw_size.isdigit() else 0
+                    supports_range = (
+                        "bytes" in (response.headers.get("accept-ranges") or "").lower()
+                    )
+                    return total_size, supports_range
+        except Exception as exc:
+            logging.debug("Range GET probe failed: url=%s error=%s", url, exc)
+        return 0, False
+
     def _probe(self, url: str, headers: Mapping[str, str]) -> tuple[int, bool]:
-        """Issue a HEAD request to discover content length and Range support."""
+        """Issue a HEAD request (with 1-byte Range GET fallback) to discover size and Range support."""
         attempt = 0
         max_probe_retries = max(0, int(self.config.probe_max_retries))
         while True:
@@ -717,16 +752,35 @@ class ResilientDownloader:
                     "bytes" in (response.headers.get("accept-ranges") or "").lower()
                 )
 
-                logging.debug(
-                    "Probe successful: url=%s size=%s supports_range=%s",
-                    url,
-                    total_size,
-                    supports_range,
-                )
+                if total_size > 0 and supports_range:
+                    logging.debug(
+                        "Probe successful: url=%s size=%s supports_range=%s",
+                        url,
+                        total_size,
+                        supports_range,
+                    )
+                    return total_size, supports_range
+
+                range_size, range_ok = self._probe_via_range_get(url, headers)
+                if range_size > 0:
+                    return range_size, range_ok
                 return total_size, supports_range
             except Exception as exc:
+                if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in {
+                    400,
+                    403,
+                    405,
+                    501,
+                }:
+                    range_size, range_ok = self._probe_via_range_get(url, headers)
+                    if range_size > 0:
+                        return range_size, range_ok
+                    return 0, False
                 attempt += 1
                 if attempt > max_probe_retries:
+                    range_size, range_ok = self._probe_via_range_get(url, headers)
+                    if range_size > 0:
+                        return range_size, range_ok
                     logging.warning(
                         "Probe failed, falling back to conservative download: url=%s error=%s",
                         url,
