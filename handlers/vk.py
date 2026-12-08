@@ -238,6 +238,7 @@ async def process_vk_single_video(
             vk_service.download_media(
                 media.url,
                 filename,
+                headers=media.headers,
                 user_id=message.from_user.id,
                 chat_id=message.chat.id,
                 on_progress=on_progress,
@@ -248,7 +249,7 @@ async def process_vk_single_video(
         if not metrics and not post.use_ytdlp:
             logging.info("VK direct/Cobalt download failed, falling back to yt-dlp: url=%s", summarize_url_for_log(source_url))
             metrics = await asyncio.wait_for(
-                vk_service.download_with_ytdlp(source_url, filename),
+                vk_service.download_with_ytdlp(source_url, filename, on_progress=on_progress),
                 timeout=2400.0,
             )
         return metrics

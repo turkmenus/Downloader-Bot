@@ -119,8 +119,8 @@ async def test_vk_fetch_post_prefers_direct_progressive_cdn_and_falls_back_to_co
                 "thumbnail": "https://sun9-1.userapi.com/thumb.jpg",
                 "formats": [
                     {"format_id": "dash_sep-6", "ext": "mp4", "height": 1080, "vcodec": "avc1", "acodec": "none", "protocol": "https", "url": "https://cdn.vk/video_only.mp4"},
-                    {"format_id": "url720", "ext": "mp4", "height": 720, "vcodec": None, "acodec": None, "protocol": "https", "url": "https://cdn.vk/movie_720.mp4"},
-                    {"format_id": "url1080", "ext": "mp4", "height": 1080, "vcodec": None, "acodec": None, "protocol": "https", "url": "https://cdn.vk/movie_1080.mp4"},
+                    {"format_id": "url720", "ext": "mp4", "height": 720, "vcodec": None, "acodec": None, "protocol": "https", "url": "https://cdn.vk/movie_720.mp4", "http_headers": {"User-Agent": "Mozilla/5.0 Chrome/156.0.0.0", "Sec-Fetch-Mode": "navigate"}},
+                    {"format_id": "url1080", "ext": "mp4", "height": 1080, "vcodec": None, "acodec": None, "protocol": "https", "url": "https://cdn.vk/movie_1080.mp4", "http_headers": {"User-Agent": "Mozilla/5.0 Chrome/156.0.0.0", "Sec-Fetch-Mode": "navigate"}},
                 ],
             }
 
@@ -137,6 +137,11 @@ async def test_vk_fetch_post_prefers_direct_progressive_cdn_and_falls_back_to_co
     assert post_best is not None
     assert post_best.use_ytdlp is False
     assert post_best.media_list[0].url == "https://cdn.vk/movie_1080.mp4"
+    assert post_best.media_list[0].headers == {
+        "User-Agent": "Mozilla/5.0 Chrome/156.0.0.0",
+        "Sec-Fetch-Mode": "navigate",
+        "Referer": "https://vkvideo.ru/",
+    }
 
     post_bal = await svc_direct.fetch_post("https://vk.com/video-180046619_456240323", video_quality="balanced")
     assert post_bal is not None

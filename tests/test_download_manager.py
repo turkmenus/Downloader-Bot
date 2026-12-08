@@ -468,3 +468,26 @@ def test_close_download_http_clients_closes_registered_clients(tmp_path):
 
     assert client.is_closed is True
     assert downloader._get_session() is not client
+
+
+def test_resolve_request_headers_preserves_explicit_user_agent_without_browser_pollution(tmp_path):
+    downloader = ResilientDownloader(str(tmp_path))
+
+    exact = downloader._resolve_request_headers(
+        {
+            "User-Agent": "Mozilla/5.0 Chrome/156.0.0.0",
+            "Referer": "https://vkvideo.ru/",
+        }
+    )
+    assert exact == {
+        "User-Agent": "Mozilla/5.0 Chrome/156.0.0.0",
+        "Referer": "https://vkvideo.ru/",
+    }
+    assert "sec-ch-ua" not in exact
+    assert "Sec-Fetch-Dest" not in exact
+
+    merged = downloader._resolve_request_headers({"Referer": "https://example.com/"})
+    assert merged["Referer"] == "https://example.com/"
+    assert "User-Agent" in merged
+    assert "sec-ch-ua" in merged
+
