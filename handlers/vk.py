@@ -255,6 +255,8 @@ async def process_vk_single_video(
         caption=bm.captions(user_settings["captions"], post.description, bot_url),
         reply_markup_fn=_reply_markup,
         as_document=as_document,
+        cached_log_label="VK video",
+        cached_log_url=source_url,
     )
 
     async def _inspect_metrics(metrics: DownloadMetrics) -> bool:
