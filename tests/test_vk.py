@@ -202,3 +202,55 @@ async def test_process_vk_uses_prefetched_cache_without_calling_fetch(monkeypatc
     message.reply_video.assert_awaited_once()
     assert message.reply_video.await_args.kwargs["video"] == "cached-vk-id"
     assert guest._get_service_sender("vk") is vk._send_inline_vk_video
+
+
+@pytest.mark.asyncio
+async def test_process_vk_single_video_builds_senders_and_delivers(monkeypatch, tmp_path):
+    video_file = tmp_path / "vk_test.mp4"
+    video_file.write_bytes(b"\x00" * 64)
+    status_msg = SimpleNamespace(delete=AsyncMock())
+    message = SimpleNamespace(
+        from_user=SimpleNamespace(id=7, username="tester", full_name="Tester"),
+        business_connection_id=None,
+        chat=SimpleNamespace(id=99, type="private"),
+        answer=AsyncMock(return_value=status_msg),
+        reply_video=AsyncMock(return_value=SimpleNamespace(video=SimpleNamespace(file_id="new-vk-fid"))),
+        reply=AsyncMock(),
+    )
+    post = vk_media.VkPost(
+        id="-180046619_456240323",
+        description="VK Demo",
+        media_list=[vk_media.VkMedia(url="https://vkvideo.ru/video-180046619_456240323", type="video")],
+        source_url="https://vkvideo.ru/video-180046619_456240323",
+        use_ytdlp=True,
+    )
+    metrics = SimpleNamespace(
+        url=post.source_url,
+        path=str(video_file),
+        size=64,
+        elapsed=0.2,
+        used_multipart=False,
+        resumed=False,
+    )
+
+    monkeypatch.setattr(vk.db, "get_file_id", AsyncMock(return_value=None))
+    monkeypatch.setattr(vk.db, "add_file", AsyncMock())
+    monkeypatch.setattr(vk.vk_service, "download_media", AsyncMock(return_value=metrics))
+    monkeypatch.setattr(vk, "send_chat_action_if_needed", AsyncMock())
+    monkeypatch.setattr(vk, "safe_edit_text", AsyncMock())
+    monkeypatch.setattr(vk, "safe_delete_message", AsyncMock())
+    monkeypatch.setattr(vk, "remove_file", AsyncMock())
+    monkeypatch.setattr(vk, "maybe_delete_user_message", AsyncMock())
+    monkeypatch.setattr("services.media.delivery.build_video_send_kwargs", AsyncMock(return_value={}))
+
+    ok = await vk.process_vk_single_video(
+        message,
+        post,
+        post.source_url,
+        "https://t.me/wideougratbot",
+        {"captions": "off", "delete_message": "off", "info_buttons": "off", "url_button": "off", "audio_button": "off", "as_document": "off"},
+        None,
+    )
+
+    assert ok is True
+    message.reply_video.assert_awaited_once()

@@ -174,3 +174,55 @@ async def test_process_vimeo_uses_prefetched_cache_without_calling_fetch(monkeyp
     message.reply_video.assert_awaited_once()
     assert message.reply_video.await_args.kwargs["video"] == "cached-vimeo-id"
     assert guest._get_service_sender("vimeo") is vimeo._send_inline_vimeo_video
+
+
+@pytest.mark.asyncio
+async def test_process_vimeo_single_video_builds_senders_and_delivers(monkeypatch, tmp_path):
+    video_file = tmp_path / "vimeo_test.mp4"
+    video_file.write_bytes(b"\x00" * 64)
+    status_msg = SimpleNamespace(delete=AsyncMock())
+    message = SimpleNamespace(
+        from_user=SimpleNamespace(id=7, username="tester", full_name="Tester"),
+        business_connection_id=None,
+        chat=SimpleNamespace(id=99, type="private"),
+        answer=AsyncMock(return_value=status_msg),
+        reply_video=AsyncMock(return_value=SimpleNamespace(video=SimpleNamespace(file_id="new-vimeo-fid"))),
+        reply=AsyncMock(),
+    )
+    post = vimeo_media.VimeoPost(
+        id="76979871",
+        description="Vimeo Demo",
+        media_list=[vimeo_media.VimeoMedia(url="https://vimeo.com/76979871", type="video")],
+        source_url="https://vimeo.com/76979871",
+        use_ytdlp=True,
+    )
+    metrics = SimpleNamespace(
+        url=post.source_url,
+        path=str(video_file),
+        size=64,
+        elapsed=0.2,
+        used_multipart=False,
+        resumed=False,
+    )
+
+    monkeypatch.setattr(vimeo.db, "get_file_id", AsyncMock(return_value=None))
+    monkeypatch.setattr(vimeo.db, "add_file", AsyncMock())
+    monkeypatch.setattr(vimeo.vimeo_service, "download_media", AsyncMock(return_value=metrics))
+    monkeypatch.setattr(vimeo, "send_chat_action_if_needed", AsyncMock())
+    monkeypatch.setattr(vimeo, "safe_edit_text", AsyncMock())
+    monkeypatch.setattr(vimeo, "safe_delete_message", AsyncMock())
+    monkeypatch.setattr(vimeo, "remove_file", AsyncMock())
+    monkeypatch.setattr(vimeo, "maybe_delete_user_message", AsyncMock())
+    monkeypatch.setattr("services.media.delivery.build_video_send_kwargs", AsyncMock(return_value={}))
+
+    ok = await vimeo.process_vimeo_single_video(
+        message,
+        post,
+        post.source_url,
+        "https://t.me/wideougratbot",
+        {"captions": "off", "delete_message": "off", "info_buttons": "off", "url_button": "off", "audio_button": "off", "as_document": "off"},
+        None,
+    )
+
+    assert ok is True
+    message.reply_video.assert_awaited_once()
