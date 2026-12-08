@@ -74,6 +74,10 @@ def _get_service_sender(service: str):
         from handlers.vimeo import _send_inline_vimeo_video
 
         return _send_inline_vimeo_video
+    if service == "vk":
+        from handlers.vk import _send_inline_vk_video
+
+        return _send_inline_vk_video
     return None
 
 

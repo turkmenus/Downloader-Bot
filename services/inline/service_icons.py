@@ -12,6 +12,7 @@ INLINE_SERVICE_ICONS: dict[str, str] = {
     "tiktok": _favicon_url("https://www.tiktok.com"),
     "twitter": _favicon_url("https://twitter.com"),
     "vimeo": _favicon_url("https://vimeo.com"),
+    "vk": _favicon_url("https://vkvideo.ru"),
     "youtube": _favicon_url("https://www.youtube.com"),
 }
 
