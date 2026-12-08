@@ -17,8 +17,10 @@ from services.platforms import CobaltMediaService
 from services.platforms.ytdlp_helpers import resolve_downloaded_path, run_ytdlp_download
 from utils.cobalt_media import parse_cobalt_media_response
 from utils.download_manager import (
+    DownloadConfig,
     DownloadError as DownloadError,  # noqa: F401
     DownloadMetrics,
+    ResilientDownloader,
 )
 
 logging = logging.bind(service="vk_media")
@@ -192,6 +194,60 @@ def parse_vk_post(
     )
 
 
+def _resolve_vk_max_height(video_quality: Optional[str]) -> int:
+    quality = (video_quality or "best").strip().lower()
+    if quality == "saver":
+        return 480
+    if quality == "balanced":
+        return 720
+    return 1080
+
+
+def _select_direct_progressive_url(
+    info: dict[str, Any],
+    *,
+    max_height: int = 1080,
+) -> Optional[str]:
+    """Select the highest progressive muxed MP4 URL from yt-dlp VK formats."""
+    formats = info.get("formats")
+    if not isinstance(formats, list):
+        return None
+
+    candidates: list[tuple[int, str]] = []
+    for item in formats:
+        if not isinstance(item, dict):
+            continue
+        url = item.get("url")
+        if not isinstance(url, str) or not url.startswith(("http://", "https://")):
+            continue
+        protocol = (item.get("protocol") or "").lower()
+        if protocol and protocol not in {"http", "https"}:
+            continue
+        fmt_id = str(item.get("format_id") or "").lower()
+        ext = (item.get("ext") or "").lower()
+        vcodec = (item.get("vcodec") or "").lower()
+        acodec = (item.get("acodec") or "").lower()
+        is_progressive_url = fmt_id.startswith("url")
+        if not is_progressive_url:
+            if ext != "mp4" or vcodec == "none" or acodec == "none":
+                continue
+        raw_height = item.get("height")
+        height = int(raw_height) if isinstance(raw_height, (int, float)) else 0
+        if height <= 0 and is_progressive_url:
+            m = re.search(r"(\d+)", fmt_id)
+            if m:
+                height = int(m.group(1))
+        candidates.append((height, url))
+
+    if not candidates:
+        return None
+
+    within_limit = [c for c in candidates if c[0] <= max_height]
+    if within_limit:
+        return max(within_limit, key=lambda c: c[0])[1]
+    return min(candidates, key=lambda c: c[0])[1]
+
+
 class VkMediaService(CobaltMediaService):
     def __init__(
         self,
@@ -212,6 +268,18 @@ class VkMediaService(CobaltMediaService):
             retry_async_operation_func=retry_async_operation_func,
             logger=logging,
             download_error_message="Error downloading VK media: url=%s error=%s",
+            download_headers={"Referer": "https://vkvideo.ru/"},
+        )
+        self._downloader = ResilientDownloader(
+            output_dir,
+            config=DownloadConfig(
+                chunk_size=2 * 1024 * 1024,
+                multipart_threshold=8 * 1024 * 1024,
+                max_workers=8,
+                max_retries=5,
+                retry_backoff=0.8,
+            ),
+            source="vk",
         )
         self._output_dir = output_dir
         self._youtube_dl_factory = youtube_dl_factory
@@ -248,8 +316,9 @@ class VkMediaService(CobaltMediaService):
             "noplaylist": True,
             "overwrites": True,
             "socket_timeout": 20,
-            "retries": 2,
-            "fragment_retries": 2,
+            "retries": 5,
+            "fragment_retries": 5,
+            "concurrent_fragment_downloads": 8,
             "http_headers": {"Referer": "https://vkvideo.ru/"},
             "format": "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080][ext=mp4]/best[ext=mp4]/best",
             "merge_output_format": "mp4",
@@ -286,8 +355,9 @@ class VkMediaService(CobaltMediaService):
             "noplaylist": True,
             "overwrites": True,
             "socket_timeout": 20,
-            "retries": 2,
-            "fragment_retries": 2,
+            "retries": 5,
+            "fragment_retries": 5,
+            "concurrent_fragment_downloads": 8,
             "http_headers": {"Referer": "https://vkvideo.ru/"},
             "format": "bestaudio/best",
             "outtmpl": f"{stem}.%(ext)s",
@@ -371,14 +441,59 @@ class VkMediaService(CobaltMediaService):
             on_retry=on_retry,
         )
 
-    async def fetch_post(self, url: str) -> Optional[VkPost]:
+    async def fetch_post(
+        self,
+        url: str,
+        *,
+        video_quality: Optional[str] = None,
+    ) -> Optional[VkPost]:
         normalized_url = strip_vk_url(url)
+        max_height = _resolve_vk_max_height(video_quality)
+
+        # Primary: extract direct VK CDN progressive MP4 via yt-dlp so ResilientDownloader
+        # can use 8-way parallel Range multipart downloads + chunk resume (avoiding
+        # Cobalt's single-stream expiring tunnel on long/large VK videos).
+        try:
+            info = await asyncio.to_thread(self._extract_ytdlp_info_sync, normalized_url)
+        except Exception as exc:
+            logging.warning("VK yt-dlp extraction failed; trying Cobalt fallback: url=%s error=%s", normalized_url, exc)
+            info = None
+
+        if info:
+            parsed_id = parse_vk_url(normalized_url)
+            post_id = (
+                (f"{parsed_id[0]}{parsed_id[1]}" if parsed_id else None)
+                or str(info.get("id") or "").strip()
+                or hashlib.blake2s(normalized_url.encode("utf-8"), digest_size=8).hexdigest()
+            )
+            description = str(info.get("title") or info.get("description") or "").strip()
+            thumb = info.get("thumbnail") if isinstance(info.get("thumbnail"), str) and info.get("thumbnail") else None
+            author = info.get("uploader") if isinstance(info.get("uploader"), str) and info.get("uploader") else None
+            raw_dur = info.get("duration")
+            duration = int(raw_dur) if isinstance(raw_dur, (int, float)) and raw_dur > 0 else None
+            direct_url = _select_direct_progressive_url(info, max_height=max_height)
+
+            return VkPost(
+                id=post_id,
+                description=description,
+                media_list=[
+                    VkMedia(
+                        url=direct_url or normalized_url,
+                        type="video",
+                        thumb=thumb,
+                    )
+                ],
+                source_url=normalized_url,
+                author=author,
+                duration=duration,
+                use_ytdlp=direct_url is None,
+            )
 
         if self._cobalt_api_url and self._fetch_cobalt_data:
             payload = {
                 "url": normalized_url,
                 "downloadMode": "auto",
-                "videoQuality": "1080",
+                "videoQuality": str(max_height),
                 "alwaysProxy": False,
                 "localProcessing": "disabled",
             }
@@ -388,33 +503,4 @@ class VkMediaService(CobaltMediaService):
                 if post:
                     return post
 
-        try:
-            info = await asyncio.to_thread(self._extract_ytdlp_info_sync, normalized_url)
-        except Exception as exc:
-            logging.warning("VK yt-dlp fallback failed: url=%s error=%s", normalized_url, exc)
-            return None
-
-        if not info:
-            return None
-
-        parsed_id = parse_vk_url(normalized_url)
-        post_id = (
-            (f"{parsed_id[0]}{parsed_id[1]}" if parsed_id else None)
-            or str(info.get("id") or "").strip()
-            or hashlib.blake2s(normalized_url.encode("utf-8"), digest_size=8).hexdigest()
-        )
-        description = str(info.get("title") or info.get("description") or "").strip()
-        thumb = info.get("thumbnail") if isinstance(info.get("thumbnail"), str) and info.get("thumbnail") else None
-        author = info.get("uploader") if isinstance(info.get("uploader"), str) and info.get("uploader") else None
-        raw_dur = info.get("duration")
-        duration = int(raw_dur) if isinstance(raw_dur, (int, float)) and raw_dur > 0 else None
-
-        return VkPost(
-            id=post_id,
-            description=description,
-            media_list=[VkMedia(url=normalized_url, type="video", thumb=thumb)],
-            source_url=normalized_url,
-            author=author,
-            duration=duration,
-            use_ytdlp=True,
-        )
+        return None

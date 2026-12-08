@@ -97,30 +97,8 @@ def test_vk_audio_callback_and_analytics_mapping():
 
 
 @pytest.mark.asyncio
-async def test_vk_fetch_post_uses_cobalt_primary_and_ytdlp_fallback(tmp_path):
-    cobalt_fetch = AsyncMock(
-        return_value={
-            "status": "redirect",
-            "url": "https://cs1234.vkuservideo.net/path/video.mp4",
-            "output": {"metadata": {"title": "Demo VK Video"}},
-        }
-    )
-    svc = vk_media.VkMediaService(
-        str(tmp_path),
-        cobalt_api_url="http://cobalt:9000",
-        cobalt_api_key="key",
-        fetch_cobalt_data_func=cobalt_fetch,
-        retry_async_operation_func=AsyncMock(),
-    )
-
-    post = await svc.fetch_post("https://vk.com/video-180046619_456240323")
-    assert post is not None
-    assert post.id == "video-180046619_456240323"
-    assert post.description == "Demo VK Video"
-    assert post.use_ytdlp is False
-    assert post.media_list[0].url == "https://cs1234.vkuservideo.net/path/video.mp4"
-
-    class _FakeYDL:
+async def test_vk_fetch_post_prefers_direct_progressive_cdn_and_falls_back_to_cobalt(tmp_path):
+    class _FakeYDLDirect:
         def __init__(self, opts):
             self.opts = opts
 
@@ -135,27 +113,70 @@ async def test_vk_fetch_post_uses_cobalt_primary_and_ytdlp_fallback(tmp_path):
             assert self.opts["http_headers"]["Referer"] == "https://vkvideo.ru/"
             return {
                 "id": "-180046619_456240323",
-                "title": "Fallback VK Title",
+                "title": "Direct VK Movie",
                 "uploader": "VK Channel",
-                "duration": 95,
+                "duration": 6160,
                 "thumbnail": "https://sun9-1.userapi.com/thumb.jpg",
+                "formats": [
+                    {"format_id": "dash_sep-6", "ext": "mp4", "height": 1080, "vcodec": "avc1", "acodec": "none", "protocol": "https", "url": "https://cdn.vk/video_only.mp4"},
+                    {"format_id": "url720", "ext": "mp4", "height": 720, "vcodec": None, "acodec": None, "protocol": "https", "url": "https://cdn.vk/movie_720.mp4"},
+                    {"format_id": "url1080", "ext": "mp4", "height": 1080, "vcodec": None, "acodec": None, "protocol": "https", "url": "https://cdn.vk/movie_1080.mp4"},
+                ],
             }
 
-    svc_fallback = vk_media.VkMediaService(
+    cobalt_mock = AsyncMock(side_effect=AssertionError("Cobalt should not be called when direct CDN succeeds"))
+    svc_direct = vk_media.VkMediaService(
         str(tmp_path),
         cobalt_api_url="http://cobalt:9000",
         cobalt_api_key="key",
-        fetch_cobalt_data_func=AsyncMock(return_value=None),
+        fetch_cobalt_data_func=cobalt_mock,
         retry_async_operation_func=AsyncMock(),
-        youtube_dl_factory=_FakeYDL,
+        youtube_dl_factory=_FakeYDLDirect,
     )
-    post2 = await svc_fallback.fetch_post("https://vkvideo.ru/video-180046619_456240323")
-    assert post2 is not None
-    assert post2.use_ytdlp is True
-    assert post2.description == "Fallback VK Title"
-    assert post2.author == "VK Channel"
-    assert post2.duration == 95
-    assert post2.media_list[0].thumb == "https://sun9-1.userapi.com/thumb.jpg"
+    post_best = await svc_direct.fetch_post("https://vk.com/video-180046619_456240323", video_quality="best")
+    assert post_best is not None
+    assert post_best.use_ytdlp is False
+    assert post_best.media_list[0].url == "https://cdn.vk/movie_1080.mp4"
+
+    post_bal = await svc_direct.fetch_post("https://vk.com/video-180046619_456240323", video_quality="balanced")
+    assert post_bal is not None
+    assert post_bal.media_list[0].url == "https://cdn.vk/movie_720.mp4"
+
+    # Cobalt fallback when yt-dlp raises an error
+    class _FailingYDL:
+        def __init__(self, _opts):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def extract_info(self, _url, download=False):
+            raise RuntimeError("yt-dlp blocked")
+
+    cobalt_fetch = AsyncMock(
+        return_value={
+            "status": "redirect",
+            "url": "https://cs1234.vkuservideo.net/path/video.mp4",
+            "output": {"metadata": {"title": "Demo VK Video"}},
+        }
+    )
+    svc_cobalt = vk_media.VkMediaService(
+        str(tmp_path),
+        cobalt_api_url="http://cobalt:9000",
+        cobalt_api_key="key",
+        fetch_cobalt_data_func=cobalt_fetch,
+        retry_async_operation_func=AsyncMock(),
+        youtube_dl_factory=_FailingYDL,
+    )
+    post_fb = await svc_cobalt.fetch_post("https://vk.com/video-180046619_456240323")
+    assert post_fb is not None
+    assert post_fb.id == "video-180046619_456240323"
+    assert post_fb.description == "Demo VK Video"
+    assert post_fb.use_ytdlp is False
+    assert post_fb.media_list[0].url == "https://cs1234.vkuservideo.net/path/video.mp4"
 
 
 @pytest.mark.asyncio

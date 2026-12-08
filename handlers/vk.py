@@ -171,7 +171,10 @@ async def process_vk(message: types.Message, direct_url: Optional[str] = None):
             request_lease.mark_success()
             return
 
-        post = await vk_service.fetch_post(source_url)
+        post = await vk_service.fetch_post(
+            source_url,
+            video_quality=user_settings.get("video_quality"),
+        )
         if not post or not post.media_list:
             await handle_download_error(message, business_id=business_id)
             return
@@ -240,13 +243,13 @@ async def process_vk_single_video(
                 on_progress=on_progress,
                 on_retry=on_retry,
             ),
-            timeout=480.0,
+            timeout=2400.0,
         )
         if not metrics and not post.use_ytdlp:
             logging.info("VK direct/Cobalt download failed, falling back to yt-dlp: url=%s", summarize_url_for_log(source_url))
             metrics = await asyncio.wait_for(
                 vk_service.download_with_ytdlp(source_url, filename),
-                timeout=480.0,
+                timeout=2400.0,
             )
         return metrics
 
