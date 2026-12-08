@@ -491,7 +491,7 @@ class ResilientDownloader:
                 resumed=False,
             )
 
-        headers = {**self._default_headers, **dict(extra_headers)}
+        headers = self._resolve_request_headers(extra_headers)
         os.makedirs(os.path.dirname(target_path) or self.output_dir, exist_ok=True)
 
         start_time = time.monotonic()
@@ -682,6 +682,18 @@ class ResilientDownloader:
     # ----------------------------------------------------------------------------------
     # Internal helpers
     # ----------------------------------------------------------------------------------
+    def _resolve_request_headers(self, extra_headers: Mapping[str, str]) -> dict[str, str]:
+        """Use caller-supplied headers verbatim when an explicit User-Agent is given.
+
+        Signed CDNs (such as VK/OKCDN) validate the User-Agent and reject requests
+        carrying mismatched browser client-hints (``sec-ch-ua*`` / ``Sec-Fetch-Dest``).
+        """
+        if extra_headers and any(
+            str(key).lower() == "user-agent" for key in extra_headers
+        ):
+            return dict(extra_headers)
+        return {**self._default_headers, **dict(extra_headers)}
+
     def _resolve_target_path(self, filename: str) -> str:
         candidate = str(filename or "").strip()
         if not candidate:
@@ -699,37 +711,47 @@ class ResilientDownloader:
 
     def _probe_via_range_get(self, url: str, headers: Mapping[str, str]) -> tuple[int, bool]:
         """Fallback 1-byte Range GET probe for CDNs (such as VK) that reject HEAD."""
-        client = self._get_session()
         range_headers = dict(headers)
         range_headers["Range"] = "bytes=0-0"
-        try:
-            with client.stream(
-                "GET",
-                url,
-                headers=range_headers,
-                timeout=max(10.0, float(self.config.head_timeout) * 3.0),
-            ) as response:
-                if response.status_code == 206:
-                    content_range = response.headers.get("content-range") or ""
-                    if "/" in content_range:
-                        raw_total = content_range.rsplit("/", 1)[-1].strip()
-                        if raw_total.isdigit():
-                            total_size = int(raw_total)
-                            logging.debug(
-                                "Range GET probe successful: url=%s size=%s supports_range=True",
-                                url,
-                                total_size,
-                            )
-                            return total_size, True
-                elif response.status_code == 200:
-                    raw_size = response.headers.get("content-length") or "0"
-                    total_size = int(raw_size) if raw_size.isdigit() else 0
-                    supports_range = (
-                        "bytes" in (response.headers.get("accept-ranges") or "").lower()
-                    )
-                    return total_size, supports_range
-        except Exception as exc:
-            logging.debug("Range GET probe failed: url=%s error=%s", url, exc)
+        timeout = max(12.0, float(self.config.head_timeout) * 4.0)
+        for attempt in range(2):
+            client = self._get_session()
+            try:
+                with client.stream(
+                    "GET",
+                    url,
+                    headers=range_headers,
+                    timeout=timeout,
+                ) as response:
+                    if response.status_code == 206:
+                        content_range = response.headers.get("content-range") or ""
+                        if "/" in content_range:
+                            raw_total = content_range.rsplit("/", 1)[-1].strip()
+                            if raw_total.isdigit():
+                                total_size = int(raw_total)
+                                logging.debug(
+                                    "Range GET probe successful: url=%s size=%s supports_range=True",
+                                    url,
+                                    total_size,
+                                )
+                                return total_size, True
+                    elif response.status_code == 200:
+                        raw_size = response.headers.get("content-length") or "0"
+                        total_size = int(raw_size) if raw_size.isdigit() else 0
+                        supports_range = (
+                            "bytes" in (response.headers.get("accept-ranges") or "").lower()
+                        )
+                        return total_size, supports_range
+                return 0, False
+            except Exception as exc:
+                logging.debug(
+                    "Range GET probe failed: url=%s attempt=%s error=%s",
+                    url,
+                    attempt + 1,
+                    exc,
+                )
+                if attempt == 0:
+                    time.sleep(0.5)
         return 0, False
 
     def _probe(self, url: str, headers: Mapping[str, str]) -> tuple[int, bool]:
@@ -1052,7 +1074,6 @@ class ResilientDownloader:
                     ),
                     limits=limits,
                     follow_redirects=True,
-                    headers=self._default_headers or None,
                 )
                 _register_http_client(self._client)
             return self._client

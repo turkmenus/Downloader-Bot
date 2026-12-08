@@ -103,6 +103,7 @@ class CobaltMediaService:
         url: str,
         filename: str,
         *,
+        headers: Optional[dict[str, str]] = None,
         user_id: Optional[int] = None,
         chat_id: Optional[int] = None,
         request_id: Optional[str] = None,
@@ -111,11 +112,13 @@ class CobaltMediaService:
         on_progress=None,
         on_retry=None,
     ) -> Optional[DownloadMetrics]:
+        effective_headers = headers if headers is not None else self._download_headers
+
         async def _download_once() -> DownloadMetrics:
             return await self._downloader.download(
                 url,
                 filename,
-                headers=self._download_headers,
+                headers=effective_headers,
                 user_id=user_id,
                 chat_id=chat_id,
                 request_id=request_id,

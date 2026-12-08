@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import asyncio
+from collections import OrderedDict
+import glob
 import hashlib
 import json
 import os
 import re
 import time
 from dataclasses import dataclass
-from typing import Any, Awaitable, Callable, Optional
+from typing import Any, Awaitable, Callable, Mapping, Optional
 from urllib.parse import parse_qs, urlparse
 
 import yt_dlp
@@ -20,6 +22,8 @@ from utils.download_manager import (
     DownloadConfig,
     DownloadError as DownloadError,  # noqa: F401
     DownloadMetrics,
+    DownloadProgress,
+    ProgressCallback,
     ResilientDownloader,
 )
 
@@ -135,6 +139,7 @@ class VkMedia:
     url: str
     type: str
     thumb: Optional[str] = None
+    headers: Optional[dict[str, str]] = None
 
 
 @dataclass
@@ -203,17 +208,17 @@ def _resolve_vk_max_height(video_quality: Optional[str]) -> int:
     return 1080
 
 
-def _select_direct_progressive_url(
+def _select_direct_progressive_format(
     info: dict[str, Any],
     *,
     max_height: int = 1080,
-) -> Optional[str]:
-    """Select the highest progressive muxed MP4 URL from yt-dlp VK formats."""
+) -> Optional[tuple[str, dict[str, str]]]:
+    """Select the highest progressive muxed MP4 URL and its signed HTTP headers from yt-dlp VK formats."""
     formats = info.get("formats")
     if not isinstance(formats, list):
         return None
 
-    candidates: list[tuple[int, str]] = []
+    candidates: list[tuple[int, str, dict[str, str]]] = []
     for item in formats:
         if not isinstance(item, dict):
             continue
@@ -237,15 +242,31 @@ def _select_direct_progressive_url(
             m = re.search(r"(\d+)", fmt_id)
             if m:
                 height = int(m.group(1))
-        candidates.append((height, url))
+        raw_headers = item.get("http_headers")
+        headers: dict[str, str] = (
+            {str(k): str(v) for k, v in raw_headers.items() if v is not None}
+            if isinstance(raw_headers, dict)
+            else {}
+        )
+        headers.setdefault("Referer", "https://vkvideo.ru/")
+        candidates.append((height, url, headers))
 
     if not candidates:
         return None
 
     within_limit = [c for c in candidates if c[0] <= max_height]
-    if within_limit:
-        return max(within_limit, key=lambda c: c[0])[1]
-    return min(candidates, key=lambda c: c[0])[1]
+    chosen = max(within_limit, key=lambda c: c[0]) if within_limit else min(candidates, key=lambda c: c[0])
+    return chosen[1], chosen[2]
+
+
+def _select_direct_progressive_url(
+    info: dict[str, Any],
+    *,
+    max_height: int = 1080,
+) -> Optional[str]:
+    """Select the highest progressive muxed MP4 URL from yt-dlp VK formats."""
+    selected = _select_direct_progressive_format(info, max_height=max_height)
+    return selected[0] if selected else None
 
 
 class VkMediaService(CobaltMediaService):
@@ -283,6 +304,21 @@ class VkMediaService(CobaltMediaService):
         )
         self._output_dir = output_dir
         self._youtube_dl_factory = youtube_dl_factory
+        self._url_headers: OrderedDict[str, dict[str, str]] = OrderedDict()
+
+    def _remember_url_headers(self, url: str, headers: dict[str, str]) -> None:
+        self._url_headers[url] = dict(headers)
+        self._url_headers.move_to_end(url)
+        while len(self._url_headers) > 64:
+            self._url_headers.popitem(last=False)
+
+    @staticmethod
+    def _cleanup_ytdlp_partials(stem: str) -> None:
+        for path in glob.glob(f"{glob.escape(stem)}*.part*"):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
 
     def _extract_ytdlp_info_sync(self, url: str) -> Optional[dict[str, Any]]:
         target_url = strip_vk_url(url)
@@ -303,12 +339,49 @@ class VkMediaService(CobaltMediaService):
                 return first
         return info
 
-    def _download_with_ytdlp_sync(self, url: str, filename: str) -> DownloadMetrics:
+    def _download_with_ytdlp_sync(
+        self,
+        url: str,
+        filename: str,
+        *,
+        progress_callback: Optional[Callable[[DownloadProgress], None]] = None,
+    ) -> DownloadMetrics:
         os.makedirs(self._output_dir, exist_ok=True)
         expected_path = os.path.join(self._output_dir, filename)
         stem, _ = os.path.splitext(expected_path)
         target_url = strip_vk_url(url)
         started_at = time.perf_counter()
+        last_emit = 0.0
+
+        def _progress_hook(status: dict[str, Any]) -> None:
+            nonlocal last_emit
+            if progress_callback is None:
+                return
+            state = status.get("status")
+            if state not in {"downloading", "finished"}:
+                return
+            now = time.monotonic()
+            done = state == "finished"
+            if not done and now - last_emit < 1.0:
+                return
+            downloaded = int(status.get("downloaded_bytes") or 0)
+            total = int(status.get("total_bytes") or status.get("total_bytes_estimate") or 0)
+            elapsed = max(0.001, time.perf_counter() - started_at)
+            speed = float(status.get("speed") or (downloaded / elapsed if downloaded > 0 else 0.0))
+            eta_raw = status.get("eta")
+            eta = float(eta_raw) if isinstance(eta_raw, (int, float)) and eta_raw >= 0 else None
+            progress_callback(
+                DownloadProgress(
+                    downloaded_bytes=max(0, downloaded),
+                    total_bytes=max(0, total),
+                    elapsed=elapsed,
+                    speed_bps=max(0.0, speed),
+                    eta_seconds=eta,
+                    done=done,
+                )
+            )
+            last_emit = now
+
         ydl_opts: dict[str, Any] = {
             "quiet": True,
             "no_warnings": True,
@@ -320,20 +393,26 @@ class VkMediaService(CobaltMediaService):
             "fragment_retries": 5,
             "concurrent_fragment_downloads": 8,
             "http_headers": {"Referer": "https://vkvideo.ru/"},
-            "format": "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080][ext=mp4]/best[ext=mp4]/best",
+            "format": "best[height<=1080][ext=mp4]/bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
             "merge_output_format": "mp4",
             "outtmpl": f"{stem}.%(ext)s",
         }
-        run_ytdlp_download(self._youtube_dl_factory, target_url, ydl_opts)
-        final_path = resolve_downloaded_path(expected_path)
-        return DownloadMetrics(
-            url=target_url,
-            path=final_path,
-            size=os.path.getsize(final_path),
-            elapsed=time.perf_counter() - started_at,
-            used_multipart=False,
-            resumed=False,
-        )
+        if progress_callback is not None:
+            ydl_opts["progress_hooks"] = [_progress_hook]
+        try:
+            run_ytdlp_download(self._youtube_dl_factory, target_url, ydl_opts)
+            final_path = resolve_downloaded_path(expected_path)
+            return DownloadMetrics(
+                url=target_url,
+                path=final_path,
+                size=os.path.getsize(final_path),
+                elapsed=time.perf_counter() - started_at,
+                used_multipart=False,
+                resumed=False,
+            )
+        except Exception:
+            self._cleanup_ytdlp_partials(stem)
+            raise
 
     def _download_audio_with_ytdlp_sync(
         self,
@@ -389,9 +468,25 @@ class VkMediaService(CobaltMediaService):
             logging.debug("VK yt-dlp info lookup skipped: url=%s error=%s", url, exc)
             return None
 
-    async def download_with_ytdlp(self, url: str, filename: str) -> Optional[DownloadMetrics]:
+    async def download_with_ytdlp(
+        self,
+        url: str,
+        filename: str,
+        *,
+        on_progress: Optional[ProgressCallback] = None,
+    ) -> Optional[DownloadMetrics]:
+        progress_bridge = (
+            ResilientDownloader._build_progress_bridge(asyncio.get_running_loop(), on_progress)
+            if on_progress is not None
+            else None
+        )
         try:
-            return await asyncio.to_thread(self._download_with_ytdlp_sync, url, filename)
+            return await asyncio.to_thread(
+                self._download_with_ytdlp_sync,
+                url,
+                filename,
+                progress_callback=progress_bridge,
+            )
         except Exception as exc:
             logging.error("Error downloading VK video via yt-dlp: url=%s error=%s", url, exc)
             return None
@@ -419,6 +514,7 @@ class VkMediaService(CobaltMediaService):
         url: str,
         filename: str,
         *,
+        headers: Optional[Mapping[str, str]] = None,
         user_id: Optional[int] = None,
         chat_id: Optional[int] = None,
         request_id: Optional[str] = None,
@@ -428,10 +524,16 @@ class VkMediaService(CobaltMediaService):
         on_retry=None,
     ) -> Optional[DownloadMetrics]:
         if parse_vk_url(url) is not None:
-            return await self.download_with_ytdlp(url, filename)
+            return await self.download_with_ytdlp(url, filename, on_progress=on_progress)
+        effective_headers = (
+            dict(headers)
+            if headers is not None
+            else self._url_headers.get(url)
+        )
         return await super().download_media(
             url,
             filename,
+            headers=effective_headers,
             user_id=user_id,
             chat_id=chat_id,
             request_id=request_id,
@@ -471,7 +573,11 @@ class VkMediaService(CobaltMediaService):
             author = info.get("uploader") if isinstance(info.get("uploader"), str) and info.get("uploader") else None
             raw_dur = info.get("duration")
             duration = int(raw_dur) if isinstance(raw_dur, (int, float)) and raw_dur > 0 else None
-            direct_url = _select_direct_progressive_url(info, max_height=max_height)
+            selected = _select_direct_progressive_format(info, max_height=max_height)
+            direct_url = selected[0] if selected else None
+            direct_headers = selected[1] if selected else None
+            if direct_url and direct_headers:
+                self._remember_url_headers(direct_url, direct_headers)
 
             return VkPost(
                 id=post_id,
@@ -481,6 +587,7 @@ class VkMediaService(CobaltMediaService):
                         url=direct_url or normalized_url,
                         type="video",
                         thumb=thumb,
+                        headers=direct_headers,
                     )
                 ],
                 source_url=normalized_url,
