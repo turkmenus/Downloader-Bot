@@ -343,3 +343,130 @@ async def test_run_single_media_flow_records_download_history():
         error_message=None,
     )
 
+
+@pytest.mark.asyncio
+async def test_run_single_media_flow_handles_local_bot_api_500s_background_upload(monkeypatch):
+    from aiogram.exceptions import TelegramNetworkError
+
+    db = _FakeDb()
+    db.record_download = AsyncMock()
+    statuses = []
+    cleaned = []
+    deleted = []
+    scheduled_deletes = []
+
+    cache_key = "https://vkvideo.ru/video-236232235_456239049"
+    clock = iter([1000.0, 1506.0])
+    monkeypatch.setattr(orchestration, "_monotonic", lambda: next(clock))
+    monkeypatch.setattr(
+        orchestration,
+        "_schedule_delayed_status_delete",
+        lambda fn, **_kw: scheduled_deletes.append(fn),
+    )
+
+    async def _download_media():
+        return DownloadMetrics(
+            url=cache_key,
+            path="downloads/movie.mp4",
+            size=1027404786,
+            elapsed=397.5,
+            used_multipart=True,
+            resumed=False,
+        )
+
+    async def _send_downloaded(_path):
+        raise TelegramNetworkError(
+            method=SimpleNamespace(__api_method__="sendVideo"),
+            message="HTTP Client says - ServerDisconnectedError: Server disconnected",
+        )
+
+    async def _update_status(text):
+        statuses.append(text)
+
+    async def _cleanup_path(path):
+        cleaned.append(path)
+
+    async def _delete_status():
+        deleted.append(True)
+
+    async def _noop(*_args, **_kwargs):
+        return None
+
+    result = await orchestration.run_single_media_flow(
+        cache_key=cache_key,
+        cache_file_type="video",
+        db_service=db,
+        upload_status_text="Uploading...",
+        upload_action="upload_video",
+        update_status=_update_status,
+        send_chat_action=_noop,
+        send_cached=_noop,
+        download_media=_download_media,
+        send_downloaded=_send_downloaded,
+        extract_file_id=lambda _msg: None,
+        cleanup_path=_cleanup_path,
+        delete_status_message=_delete_status,
+        on_missing_media=_noop,
+        user_id=42,
+        chat_id=100,
+        chat_type="private",
+        service="vk",
+        url=cache_key,
+    )
+
+    assert result is None
+    assert cleaned == ["downloads/movie.mp4"]
+    assert deleted == []
+    assert len(scheduled_deletes) == 1
+    assert len(statuses) == 2
+    db.record_download.assert_awaited_once()
+    assert db.record_download.await_args.kwargs["status"] == "success"
+
+
+@pytest.mark.asyncio
+async def test_run_single_media_flow_still_raises_for_fast_disconnect(monkeypatch):
+    from aiogram.exceptions import TelegramNetworkError
+
+    db = _FakeDb()
+    cache_key = "https://vkvideo.ru/video-1_2"
+    clock = iter([1000.0, 1005.0])
+    monkeypatch.setattr(orchestration, "_monotonic", lambda: next(clock))
+
+    async def _download_media():
+        return DownloadMetrics(
+            url=cache_key,
+            path="downloads/short.mp4",
+            size=10 * 1024 * 1024,
+            elapsed=2.0,
+            used_multipart=False,
+            resumed=False,
+        )
+
+    async def _send_downloaded(_path):
+        raise TelegramNetworkError(
+            method=SimpleNamespace(__api_method__="sendVideo"),
+            message="HTTP Client says - ServerDisconnectedError: Server disconnected",
+        )
+
+    async def _noop(*_args, **_kwargs):
+        return None
+
+    with pytest.raises(TelegramNetworkError):
+        await orchestration.run_single_media_flow(
+            cache_key=cache_key,
+            cache_file_type="video",
+            db_service=db,
+            upload_status_text="Uploading...",
+            upload_action="upload_video",
+            update_status=_noop,
+            send_chat_action=_noop,
+            send_cached=_noop,
+            download_media=_download_media,
+            send_downloaded=_send_downloaded,
+            extract_file_id=lambda _msg: None,
+            cleanup_path=_noop,
+            delete_status_message=_noop,
+            on_missing_media=_noop,
+        )
+
+

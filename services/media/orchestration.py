@@ -1,6 +1,11 @@
 import asyncio
+from contextlib import suppress
+import time
 from typing import Any, Awaitable, Callable, Optional, Sequence, TypeVar
 
+from aiogram.exceptions import TelegramNetworkError
+
+import messages as bm
 from services.logger import logger as logging
 from services.media.resolver import resolve_cached_media_items
 from utils.download_manager import (
@@ -11,6 +16,50 @@ from utils.download_manager import (
 )
 
 T = TypeVar("T")
+
+_BACKGROUND_UPLOAD_MIN_BYTES = 150 * 1024 * 1024
+_BACKGROUND_UPLOAD_MIN_ELAPSED_SECONDS = 400.0
+_BACKGROUND_STATUS_DELETE_DELAY_SECONDS = 180.0
+_background_cleanup_tasks: set[asyncio.Task[Any]] = set()
+_monotonic = time.monotonic
+
+
+def _is_background_bot_api_disconnect(
+    exc: Exception,
+    *,
+    size_bytes: int,
+    upload_elapsed: float,
+) -> bool:
+    """Detect local telegram-bot-api's hardcoded ~500s HTTP idle disconnect.
+
+    When uploading very large files through a local Bot API server, the HTTP
+    socket closes at ~500s with ``ServerDisconnectedError`` while TDLib keeps
+    uploading the already-received file to Telegram in the background and
+    delivers it to the chat shortly after.
+    """
+    if size_bytes < _BACKGROUND_UPLOAD_MIN_BYTES:
+        return False
+    if upload_elapsed < _BACKGROUND_UPLOAD_MIN_ELAPSED_SECONDS:
+        return False
+    if not isinstance(exc, TelegramNetworkError):
+        return False
+    msg = str(exc).lower()
+    return "serverdisconnectederror" in msg or "server disconnected" in msg
+
+
+def _schedule_delayed_status_delete(
+    delete_status_message: Callable[[], Awaitable[None]],
+    *,
+    delay_seconds: float = _BACKGROUND_STATUS_DELETE_DELAY_SECONDS,
+) -> None:
+    async def _runner() -> None:
+        await asyncio.sleep(max(0.0, delay_seconds))
+        with suppress(Exception):
+            await delete_status_message()
+
+    task = asyncio.create_task(_runner())
+    _background_cleanup_tasks.add(task)
+    task.add_done_callback(_background_cleanup_tasks.discard)
 
 _single_media_inflight: dict[str, asyncio.Future[Optional[str]]] = {}
 _single_media_inflight_lock: Optional[asyncio.Lock] = None
@@ -135,6 +184,7 @@ async def run_single_media_flow(
     owns_inflight = False
     resolved_file_id: Optional[str] = None
     ignored_cached_file_ids: set[str] = set()
+    defer_status_delete = False
 
     async def _safe_record(
         *,
@@ -223,7 +273,48 @@ async def run_single_media_flow(
 
         await update_status(upload_status_text)
         await send_chat_action(upload_action)
-        sent = await send_downloaded(metrics.path)
+        upload_started_at = _monotonic()
+        try:
+            sent = await send_downloaded(metrics.path)
+        except TelegramNetworkError as exc:
+            upload_elapsed = _monotonic() - upload_started_at
+            size_bytes = getattr(metrics, "size", None) or 0
+            if _is_background_bot_api_disconnect(
+                exc,
+                size_bytes=int(size_bytes),
+                upload_elapsed=upload_elapsed,
+            ):
+                logging.info(
+                    "Local Bot API closed HTTP socket after %.1fs while uploading large media "
+                    "(%.2f MB); TDLib continues delivery in background: service=%s url=%s",
+                    upload_elapsed,
+                    size_bytes / (1024 * 1024),
+                    service,
+                    url or cache_key,
+                )
+                duration_s = getattr(metrics, "elapsed", None)
+                await _safe_record(
+                    status="success",
+                    file_size_bytes=size_bytes,
+                    duration_seconds=duration_s,
+                )
+                if user_id and service:
+                    logging.download_success(
+                        user_id=user_id,
+                        service=service,
+                        file_type=cache_file_type,
+                        size_bytes=size_bytes,
+                        duration_s=duration_s,
+                        url=url or cache_key,
+                    )
+                with suppress(Exception):
+                    await update_status(bm.large_upload_continuing_status())
+                defer_status_delete = True
+                _schedule_delayed_status_delete(delete_status_message)
+                if on_after_send:
+                    await on_after_send()
+                return None
+            raise
         if sent is None:
             raise RuntimeError("Downloaded media send returned no message")
 
@@ -293,7 +384,8 @@ async def run_single_media_flow(
             await _resolve_single_media_inflight(cache_key, inflight_future, resolved_file_id)
         if metrics and metrics.path:
             await cleanup_path(metrics.path)
-        await delete_status_message()
+        if not defer_status_delete:
+            await delete_status_message()
 
 
 async def run_media_collection_flow(
