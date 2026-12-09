@@ -353,6 +353,16 @@ def uploading_status():
     )
 
 
+def large_upload_continuing_status():
+    return tr_text(
+        {
+            "tr": "<tg-emoji emoji-id='5287571024500498635'>☁️</tg-emoji> Büyük dosya Telegram sunucularına arka planda yüklenmeye devam ediyor. Birazdan sohbete gelecektir...",
+            "ru": "<tg-emoji emoji-id='5287571024500498635'>☁️</tg-emoji> Большой файл продолжает загружаться на серверы Telegram в фоне. Скоро он появится в чате...",
+            "en": "<tg-emoji emoji-id='5287571024500498635'>☁️</tg-emoji> Large file is continuing to upload to Telegram in the background. It will arrive in this chat shortly...",
+        }
+    )
+
+
 def retrying_again_status(next_attempt: int, total_attempts: int):
     return tr_text(
         {
