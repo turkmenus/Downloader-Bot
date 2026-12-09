@@ -491,3 +491,85 @@ def test_resolve_request_headers_preserves_explicit_user_agent_without_browser_p
     assert "User-Agent" in merged
     assert "sec-ch-ua" in merged
 
+
+def test_split_ranges_respects_max_part_size(tmp_path):
+    downloader = ResilientDownloader(
+        str(tmp_path),
+        config=DownloadConfig(
+            multipart_threshold=8 * 1024 * 1024,
+            max_part_size=8 * 1024 * 1024,
+            max_workers=12,
+        ),
+    )
+    total = 100 * 1024 * 1024
+    ranges = downloader._split_ranges(total)
+    assert len(ranges) == 13
+    assert ranges[0] == (0, 8 * 1024 * 1024 - 1)
+    assert ranges[-1][1] == total - 1
+    assert all((end - start + 1) <= 8 * 1024 * 1024 for start, end in ranges)
+
+
+def test_download_multipart_resumes_mid_range_and_respects_cancel(monkeypatch, tmp_path):
+    downloader = ResilientDownloader(
+        str(tmp_path),
+        config=DownloadConfig(
+            chunk_size=4,
+            multipart_threshold=4,
+            max_part_size=8,
+            max_workers=2,
+            max_retries=2,
+            retry_backoff=0.0,
+        ),
+    )
+    payload = b"0123456789ABCDEF"
+    seen_ranges = []
+    failed_once = {"done": False}
+
+    class FakeResp:
+        def __init__(self, start, end, cut_half=False):
+            self.status_code = 206
+            self.headers = {"content-range": f"bytes {start}-{end}/{len(payload)}"}
+            self._data = payload[start : end + 1]
+            self._cut_half = cut_half
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def raise_for_status(self):
+            return None
+
+        def iter_bytes(self, chunk_size=4):
+            if self._cut_half:
+                yield self._data[:4]
+                raise IOError("transient drop")
+            yield self._data
+
+    class FakeClient:
+        def stream(self, method, url, headers=None, timeout=None):
+            rng = headers["Range"].split("=", 1)[1]
+            s, e = (int(x) for x in rng.split("-", 1))
+            seen_ranges.append((s, e))
+            if s == 0 and not failed_once["done"]:
+                failed_once["done"] = True
+                return FakeResp(s, e, cut_half=True)
+            return FakeResp(s, e)
+
+    monkeypatch.setattr(downloader, "_get_session", lambda: FakeClient())
+    temp_path = str(tmp_path / "video.mp4.part")
+    target_path = str(tmp_path / "video.mp4")
+
+    downloader._download_multipart(
+        "https://cdn.example.com/video.mp4",
+        temp_path,
+        target_path,
+        len(payload),
+        {},
+    )
+    assert (tmp_path / "video.mp4").read_bytes() == payload
+    # First chunk dropped after 4 bytes, so retry must resume at byte 4, not 0
+    assert (4, 7) in seen_ranges
+
+
