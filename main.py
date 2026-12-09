@@ -69,7 +69,7 @@ def create_app(
     bot_token: str = BOT_TOKEN,
     api_url: str = CUSTOM_API_URL,
     database_factory: Callable[[], DataBase] = DataBase,
-    session_timeout: int = 600,
+    session_timeout: int = 1200,
     session_limit: int = BOT_SESSION_CONNECTION_LIMIT,
 ) -> Application:
     session = AiohttpSession(

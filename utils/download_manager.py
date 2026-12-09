@@ -29,6 +29,7 @@ logging = logging.bind(service="download_manager")
 _DEFAULT_SUBPROCESS_TIMEOUT_SECONDS = 30 * 60.0
 _HTTP_CLIENT_REGISTRY_LOCK = threading.Lock()
 _HTTP_CLIENT_REGISTRY: set[httpx.Client] = set()
+_THREAD_CANCEL_EVENT = threading.local()
 
 
 def _read_positive_float_env(name: str, default: float) -> float:
@@ -92,6 +93,10 @@ class _ResumeNotSupportedError(Exception):
     """Raised when a server ignores a Range request during resume."""
 
 
+class _DownloadCancelledError(DownloadError):
+    """Raised when an in-progress download is cancelled cooperatively."""
+
+
 @dataclass(slots=True)
 class DownloadMetrics:
     """Return information about a completed download."""
@@ -127,6 +132,7 @@ class DownloadConfig:
         1024 * 1024
     )  # 1 MiB chunks strike good throughput / memory balance
     multipart_threshold: int = 12 * 1024 * 1024  # Split downloads bigger than 12 MiB
+    max_part_size: Optional[int] = None  # Optional ceiling per Range request to avoid CDN throttling/stragglers
     max_workers: int = 6  # Parallel range requests when supported
     head_timeout: float = 3.0
     probe_max_retries: int = 1
@@ -244,6 +250,8 @@ class ResilientDownloader:
             )
             return await asyncio.shield(shared_future)
 
+        cancel_event = threading.Event()
+
         async def runner() -> DownloadMetrics:
             if use_subprocess:
                 try:
@@ -262,26 +270,32 @@ class ResilientDownloader:
                         exc,
                     )
 
-            if size_hint is not None:
-                return await asyncio.to_thread(
-                    self._download_sync,
-                    url,
-                    filename,
-                    headers_map,
-                    skip_if_exists,
-                    progress_bridge,
-                    max_size_bytes,
-                    size_hint=size_hint,
-                )
-            return await asyncio.to_thread(
-                self._download_sync,
-                url,
-                filename,
-                headers_map,
-                skip_if_exists,
-                progress_bridge,
-                max_size_bytes,
-            )
+            def _run_sync() -> DownloadMetrics:
+                previous = getattr(_THREAD_CANCEL_EVENT, "event", None)
+                _THREAD_CANCEL_EVENT.event = cancel_event
+                try:
+                    if size_hint is not None:
+                        return self._download_sync(
+                            url,
+                            filename,
+                            headers_map,
+                            skip_if_exists,
+                            progress_bridge,
+                            max_size_bytes,
+                            size_hint=size_hint,
+                        )
+                    return self._download_sync(
+                        url,
+                        filename,
+                        headers_map,
+                        skip_if_exists,
+                        progress_bridge,
+                        max_size_bytes,
+                    )
+                finally:
+                    _THREAD_CANCEL_EVENT.event = previous
+
+            return await asyncio.to_thread(_run_sync)
 
         queue = get_download_queue()
         queue_priority = self._resolve_priority(priority=priority, size_hint=size_hint)
@@ -333,9 +347,10 @@ class ResilientDownloader:
             raise
         finally:
             # If the leader task was cancelled the future was never resolved
-            # (CancelledError is not caught above); cancel it so joined
-            # duplicate requests are released instead of hanging forever.
+            # (CancelledError is not caught above); signal worker threads to
+            # abort and cancel the shared future so joined duplicates release.
             if not shared_future.done():
+                cancel_event.set()
                 shared_future.cancel()
             async with self._inflight_lock:
                 current = self._inflight_downloads.get(inflight_key)
@@ -402,6 +417,7 @@ class ResilientDownloader:
             "config": {
                 "chunk_size": self.config.chunk_size,
                 "multipart_threshold": self.config.multipart_threshold,
+                "max_part_size": self.config.max_part_size,
                 "max_workers": self.config.max_workers,
                 "head_timeout": self.config.head_timeout,
                 "probe_max_retries": self.config.probe_max_retries,
@@ -665,6 +681,16 @@ class ResilientDownloader:
                 used_multipart=use_multipart,
                 resumed=resumed,
             )
+        except _DownloadCancelledError:
+            logging.info(
+                "Download cancelled, cleaning up partial files: url=%s path=%s",
+                url,
+                target_path,
+            )
+            self._cleanup_partial(
+                temp_path, target_path, remove_target=not had_existing_target
+            )
+            raise
         except DownloadTooLargeError:
             self._cleanup_partial(
                 temp_path, target_path, remove_target=not had_existing_target
@@ -831,7 +857,12 @@ class ResilientDownloader:
         """Stream the full file sequentially."""
         backoff = self.config.retry_backoff
         resume = "Range" in headers
+        cancel_event: Optional[threading.Event] = getattr(
+            _THREAD_CANCEL_EVENT, "event", None
+        )
         for attempt in range(1, self.config.max_retries + 2):
+            if cancel_event is not None and cancel_event.is_set():
+                raise _DownloadCancelledError("Download cancelled")
             client = self._get_session()
             request_headers = dict(headers)
             if resume:
@@ -883,6 +914,8 @@ class ResilientDownloader:
                         for chunk in response.iter_bytes(
                             chunk_size=self.config.chunk_size
                         ):
+                            if cancel_event is not None and cancel_event.is_set():
+                                raise _DownloadCancelledError("Download cancelled")
                             outfile.write(chunk)
                             if progress_state:
                                 progress_state.downloaded_bytes += len(chunk)
@@ -899,7 +932,7 @@ class ResilientDownloader:
                     if progress_state:
                         self._emit_progress(progress_state, force=True)
                 return
-            except _ResumeNotSupportedError:
+            except (_ResumeNotSupportedError, _DownloadCancelledError, DownloadTooLargeError):
                 raise
             except Exception as exc:
                 if attempt > self.config.max_retries:
@@ -912,7 +945,11 @@ class ResilientDownloader:
                     sleep_for,
                     exc,
                 )
-                time.sleep(sleep_for)
+                if cancel_event is not None:
+                    if cancel_event.wait(sleep_for):
+                        raise _DownloadCancelledError("Download cancelled") from exc
+                else:
+                    time.sleep(sleep_for)
 
     def _download_multipart(
         self,
@@ -931,13 +968,29 @@ class ResilientDownloader:
             temp_file.truncate(total_size)
 
         progress_lock = threading.Lock()
+        cancel_event: Optional[threading.Event] = getattr(
+            _THREAD_CANCEL_EVENT, "event", None
+        )
+        abort_event = threading.Event()
+
+        def _is_aborted() -> bool:
+            return abort_event.is_set() or (
+                cancel_event is not None and cancel_event.is_set()
+            )
 
         def fetch_range(start: int, end: int) -> None:
-            range_headers = dict(headers)
-            range_headers["Range"] = f"bytes={start}-{end}"
             backoff = self.config.retry_backoff
+            written = 0
+            expected_len = end - start + 1
 
             for attempt in range(1, self.config.max_retries + 2):
+                if _is_aborted():
+                    raise _DownloadCancelledError("Download cancelled")
+                range_start = start + written
+                if range_start > end:
+                    return
+                range_headers = dict(headers)
+                range_headers["Range"] = f"bytes={range_start}-{end}"
                 client = self._get_session()
                 try:
                     with client.stream(
@@ -951,20 +1004,32 @@ class ResilientDownloader:
                             or "content-range" not in response.headers
                         ):
                             raise _ResumeNotSupportedError(
-                                f"Range request for {start}-{end} not honored: status={response.status_code}"
+                                f"Range request for {range_start}-{end} not honored: status={response.status_code}"
                             )
                         with open(temp_path, "r+b") as part_file:
-                            part_file.seek(start)
+                            part_file.seek(range_start)
                             for chunk in response.iter_bytes(
                                 chunk_size=self.config.chunk_size
                             ):
+                                if _is_aborted():
+                                    raise _DownloadCancelledError("Download cancelled")
+                                remaining = expected_len - written
+                                if remaining <= 0:
+                                    break
+                                if len(chunk) > remaining:
+                                    chunk = chunk[:remaining]
                                 part_file.write(chunk)
+                                written += len(chunk)
                                 if progress_state:
                                     with progress_lock:
                                         progress_state.downloaded_bytes += len(chunk)
-                                self._emit_progress(progress_state, force=False)
-                    return
-                except _ResumeNotSupportedError:
+                                        self._emit_progress(progress_state, force=False)
+                    if written >= expected_len:
+                        return
+                    raise IOError(
+                        f"Incomplete range {start}-{end}: got {written}/{expected_len} bytes"
+                    )
+                except (_ResumeNotSupportedError, _DownloadCancelledError):
                     raise
                 except Exception as exc:
                     if attempt > self.config.max_retries:
@@ -973,13 +1038,17 @@ class ResilientDownloader:
                     logging.debug(
                         "Range fetch retry: url=%s range=%s-%s attempt=%s sleep=%.2fs error=%s",
                         url,
-                        start,
+                        range_start,
                         end,
                         attempt,
                         sleep_for,
                         exc,
                     )
-                    time.sleep(sleep_for)
+                    if cancel_event is not None:
+                        if cancel_event.wait(sleep_for) or abort_event.is_set():
+                            raise _DownloadCancelledError("Download cancelled") from exc
+                    elif abort_event.wait(sleep_for):
+                        raise _DownloadCancelledError("Download cancelled") from exc
 
         from concurrent.futures import ThreadPoolExecutor, as_completed
 
@@ -989,9 +1058,17 @@ class ResilientDownloader:
             futures = [
                 executor.submit(fetch_range, start, end) for start, end in ranges
             ]
-            for future in as_completed(futures):
-                future.result()
+            try:
+                for future in as_completed(futures):
+                    future.result()
+            except BaseException:
+                abort_event.set()
+                for pending in futures:
+                    pending.cancel()
+                raise
 
+        if _is_aborted():
+            raise _DownloadCancelledError("Download cancelled")
         os.replace(temp_path, target_path)
         if progress_state:
             self._emit_progress(progress_state, force=True)
@@ -1005,6 +1082,8 @@ class ResilientDownloader:
             self.config.multipart_threshold,
             math.ceil(total_size / max(1, self.config.max_workers * 2)),
         )
+        if self.config.max_part_size and self.config.max_part_size > 0:
+            part_size = min(part_size, int(self.config.max_part_size))
         ranges: list[tuple[int, int]] = []
         start = 0
         while start < total_size:

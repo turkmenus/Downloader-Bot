@@ -294,9 +294,10 @@ class VkMediaService(CobaltMediaService):
         self._downloader = ResilientDownloader(
             output_dir,
             config=DownloadConfig(
-                chunk_size=2 * 1024 * 1024,
+                chunk_size=512 * 1024,
                 multipart_threshold=8 * 1024 * 1024,
-                max_workers=8,
+                max_part_size=8 * 1024 * 1024,
+                max_workers=12,
                 max_retries=5,
                 retry_backoff=0.8,
             ),
