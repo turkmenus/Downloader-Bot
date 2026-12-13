@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import time
 from typing import Optional
 
 from aiogram import F, Router, types
@@ -21,8 +22,10 @@ from services.inline.video_requests import (
 )
 from services.runtime.playlist_jobs import (
     create_playlist_job,
+    pace_playlist_item,
     playlist_stop_keyboard,
     remove_playlist_job,
+    should_update_playlist_status,
 )
 from handlers.user import update_info
 from handlers.utils import (
@@ -432,12 +435,15 @@ async def process_spotify_playlist(
                 track_url = track.get("url") or track.get("source_url")
                 if not track_url:
                     continue
+                item_started_at = time.monotonic()
                 item_label = " - ".join(
                     v
                     for v in (track.get("artists"), track.get("title"))
                     if v and v != "Unknown artist"
                 ) or track.get("title")
-                if show_service_status:
+                if show_service_status and should_update_playlist_status(
+                    message, index, total_items
+                ):
                     await safe_edit_text(
                         status_message,
                         bm.playlist_item_progress(
@@ -461,6 +467,13 @@ async def process_spotify_playlist(
 
                 if job.cancelled:
                     break
+
+                await pace_playlist_item(
+                    message,
+                    job,
+                    item_started_at=item_started_at,
+                    has_more=index < total_items,
+                )
 
                 if index % batch_size == 0 and index < total_items:
                     completed_wave = index // batch_size
