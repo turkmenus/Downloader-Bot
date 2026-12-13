@@ -1,5 +1,6 @@
 import asyncio
 import re
+import time
 from typing import Any, Optional
 
 from aiogram import types, Router, F
@@ -22,8 +23,10 @@ from services.runtime.playlist_jobs import (
     cancel_playlist_job,
     create_playlist_job,
     get_playlist_job,
+    pace_playlist_item,
     playlist_stop_keyboard,
     remove_playlist_job,
+    should_update_playlist_status,
 )
 from handlers.youtube_inline import (
     handle_youtube_music_inline_query,
@@ -398,7 +401,7 @@ async def download_video(
                     await maybe_delete_user_message(message, user_settings.get("delete_message"))
                 return True
 
-        if show_service_status:
+        if show_service_status and not skip_dedupe:
             status_message = await message.answer(bm.downloading_video_status())
 
         yt = await _get_youtube_video_with_timeout(url)
@@ -597,7 +600,7 @@ async def download_music(
         pre_cache_key = build_media_cache_key(canonical_pre_url, variant=AUDIO_CACHE_VARIANT)
         pre_cached_id = await db.get_file_id(pre_cache_key)
 
-        if show_service_status:
+        if show_service_status and not skip_dedupe:
             status_message = await message.answer(
                 bm.uploading_status() if pre_cached_id else bm.downloading_audio_status()
             )
@@ -847,7 +850,10 @@ async def download_playlist(
                 item_title = entry.get("title")
                 if not item_url:
                     continue
-                if show_service_status:
+                item_started_at = time.monotonic()
+                if show_service_status and should_update_playlist_status(
+                    message, index, total_items
+                ):
                     await safe_edit_text(
                         status_message,
                         bm.playlist_item_progress(
@@ -888,6 +894,13 @@ async def download_playlist(
 
                 if job.cancelled:
                     break
+
+                await pace_playlist_item(
+                    message,
+                    job,
+                    item_started_at=item_started_at,
+                    has_more=index < total_items,
+                )
 
                 if index % batch_size == 0 and index < total_items:
                     completed_wave = index // batch_size
