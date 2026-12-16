@@ -522,3 +522,84 @@ async def test_chosen_inline_instagram_result_edits_inline_photo(monkeypatch):
 
     media = instagram.safe_edit_inline_media.await_args.args[2]
     assert media.media == "cached-photo-id"
+
+
+def test_instagram_url_regex_and_polaris_parser_cover_photos_videos_and_carousels():
+    import re
+    from services.platforms import instagram_media
+
+    for sample in (
+        "https://www.instagram.com/p/DgxQwyoIfws/?cnvx=NTc4MTIwNjQ2YQ==",
+        "https://www.instagram.com/90e_2000e/reel/DgxQwyoIfws/",
+        "https://m.instagram.com/tv/DgxQwyoIfws/",
+        "https://www.instagram.com/share/reel/BAJm9abcde",
+    ):
+        assert re.search(instagram_media.INSTAGRAM_URL_REGEX, sample, re.IGNORECASE)
+
+    # Single photo (no width/height on candidates -> picks candidates[0] original)
+    photo_post = instagram_media._parse_polaris_product_info(
+        {
+            "code": "DgxQwyoIfws",
+            "caption": {"text": "Photo caption"},
+            "user": {"username": "90e_2000e"},
+            "image_versions2": {
+                "candidates": [
+                    {"url": "https://cdn.example.com/orig.jpg"},
+                    {"url": "https://cdn.example.com/thumb.jpg"},
+                ]
+            },
+        },
+        fallback_post_id="DgxQwyoIfws",
+    )
+    assert photo_post is not None
+    assert photo_post.id == "DgxQwyoIfws"
+    assert photo_post.author == "90e_2000e"
+    assert photo_post.description == "Photo caption"
+    assert len(photo_post.media_list) == 1
+    assert photo_post.media_list[0].type == "photo"
+    assert photo_post.media_list[0].url == "https://cdn.example.com/orig.jpg"
+
+    # Mixed carousel (photo + video)
+    carousel_post = instagram_media._parse_polaris_product_info(
+        {
+            "code": "Car12345",
+            "user": {"username": "creator"},
+            "carousel_media": [
+                {"image_versions2": {"candidates": [{"url": "https://cdn.example.com/p1.jpg", "width": 1080, "height": 1080}]}},
+                {
+                    "video_versions": [{"url": "https://cdn.example.com/v2.mp4", "width": 720, "height": 1280}],
+                    "image_versions2": {"candidates": [{"url": "https://cdn.example.com/v2_thumb.jpg"}]},
+                },
+            ],
+        },
+        fallback_post_id="Car12345",
+    )
+    assert carousel_post is not None
+    assert [(m.type, m.url) for m in carousel_post.media_list] == [
+        ("photo", "https://cdn.example.com/p1.jpg"),
+        ("video", "https://cdn.example.com/v2.mp4"),
+    ]
+    assert carousel_post.media_list[1].thumb == "https://cdn.example.com/v2_thumb.jpg"
+
+
+@pytest.mark.asyncio
+async def test_instagram_service_falls_back_to_polaris_when_cobalt_returns_empty(monkeypatch, tmp_path):
+    from services.platforms import instagram_media
+
+    async def fake_fetch_cobalt_data(*_args, **_kwargs):
+        return None
+
+    fallback_result = instagram.InstagramVideo(
+        id="DgxQwyoIfws",
+        description="Recovered photo",
+        author="90e_2000e",
+        media_list=[instagram.InstagramMedia(url="https://cdn.example.com/orig.jpg", type="photo")],
+    )
+    monkeypatch.setattr(instagram, "fetch_cobalt_data", fake_fetch_cobalt_data)
+    monkeypatch.setattr(instagram_media, "_fetch_polaris_fallback_sync", lambda _url: fallback_result)
+
+    service = instagram.InstagramService(output_dir=str(tmp_path))
+    data = await service.fetch_data("https://www.instagram.com/p/DgxQwyoIfws/")
+
+    assert data is fallback_result
+

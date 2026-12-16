@@ -64,6 +64,7 @@ from services.media.delivery import (
 from services.media.orchestration import run_single_media_flow
 from services.media.resolver import resolve_cached_media_items
 from services.platforms.instagram_media import (
+    INSTAGRAM_URL_REGEX,
     InstagramMedia,
     InstagramMediaService,
     InstagramVideo,
@@ -105,14 +106,12 @@ inst_service = InstagramService(OUTPUT_DIR)
 
 
 @router.message(
-    F.text.regexp(
-        r"(https?://(www\.)?instagram\.com/(p|reels|reel)/[^/?#&]+)", mode="search"
-    )
+    F.text.regexp(INSTAGRAM_URL_REGEX, mode="search")
+    | F.caption.regexp(INSTAGRAM_URL_REGEX, mode="search")
 )
 @router.business_message(
-    F.text.regexp(
-        r"(https?://(www\.)?instagram\.com/(p|reels|reel)/[^/?#&]+)", mode="search"
-    )
+    F.text.regexp(INSTAGRAM_URL_REGEX, mode="search")
+    | F.caption.regexp(INSTAGRAM_URL_REGEX, mode="search")
 )
 @with_message_logging("instagram", "message")
 async def process_instagram(message: types.Message, direct_url: Optional[str] = None):
@@ -130,9 +129,7 @@ async def process_instagram(message: types.Message, direct_url: Optional[str] = 
         if direct_url:
             url = strip_instagram_url(direct_url)
         else:
-            url_match = re.search(
-                r"(https?://(www\.)?instagram\.com/(p|reels|reel)/[^/?#&]+)", text
-            )
+            url_match = re.search(INSTAGRAM_URL_REGEX, text or "", re.IGNORECASE)
             if not url_match:
                 return
             url = strip_instagram_url(url_match.group(0))
@@ -603,9 +600,7 @@ async def download_instagram_audio_callback(call: types.CallbackQuery):
 
 
 @router.inline_query(
-    F.query.regexp(
-        r"(https?://(www\.)?instagram\.com/(p|reels|reel)/[^/?#&]+)", mode="search"
-    )
+    F.query.regexp(INSTAGRAM_URL_REGEX, mode="search")
 )
 @with_inline_query_logging("instagram", "inline_query")
 async def inline_instagram_query(query: types.InlineQuery):
