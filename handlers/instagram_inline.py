@@ -30,6 +30,7 @@ from services.inline.video_requests import (
     reset_inline_video_request,
 )
 from services.platforms.instagram_media import (
+    INSTAGRAM_URL_REGEX,
     get_instagram_preview_url as _get_instagram_preview_url,
     strip_instagram_url,
 )
@@ -62,7 +63,7 @@ async def handle_instagram_inline_query(
         user_settings = await deps.db.user_settings(query.from_user.id)
         bot_url = await get_bot_url_fn(deps.bot)
 
-        url_match = re.search(r"(https?://(www\.)?instagram\.com/(p|reels|reel)/[^/?#&]+)", query.query)
+        url_match = re.search(INSTAGRAM_URL_REGEX, query.query, re.IGNORECASE)
         if not url_match:
             logging.debug("Inline Instagram query pattern not matched: query=%s", summarize_text_for_log(query.query))
             await query.answer([], cache_time=1, is_personal=True)

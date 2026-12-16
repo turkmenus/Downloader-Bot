@@ -18,7 +18,7 @@ _SERVICE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ),
     (
         "instagram",
-        re.compile(r"(https?://(www\.)?instagram\.com/\S+)", re.IGNORECASE),
+        re.compile(r"(https?://(?:www\.|m\.)?instagram\.com/\S+)", re.IGNORECASE),
     ),
     (
         "facebook",
