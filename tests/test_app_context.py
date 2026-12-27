@@ -55,6 +55,10 @@ def test_create_app_applies_session_limit(monkeypatch):
     class FakeSession:
         def __init__(self, **kwargs):
             captured.update(kwargs)
+            self.middlewares = []
+
+        def middleware(self, mw):
+            self.middlewares.append(mw)
 
         async def close(self):
             return None

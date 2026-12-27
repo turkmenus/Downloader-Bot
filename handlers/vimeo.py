@@ -4,7 +4,6 @@ import re
 from typing import Optional
 
 from aiogram import F, Router, types
-from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import FSInputFile
 
 import keyboards as kb

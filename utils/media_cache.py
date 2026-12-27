@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from urllib.parse import parse_qs, urlparse, urlunparse
+from urllib.parse import parse_qs, urlparse
 
 _YOUTUBE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,20}$")
 _TIKTOK_VIDEO_ID_RE = re.compile(r"tiktok\.com/(?:@[^/?#]+/(?:video|photo)|v)/(\d+)", re.IGNORECASE)
