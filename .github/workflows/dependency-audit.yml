@@ -36,4 +36,5 @@ jobs:
 
       - name: Audit dependencies
         run: |
-          pip-audit -r requirements-dev.txt
+          # Temporarily ignore CVE-2026-137940 until Pillow releases a patched version (>13.0.0)
+          pip-audit -r requirements-dev.txt --ignore-vuln CVE-2026-137940
