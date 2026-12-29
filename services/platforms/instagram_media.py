@@ -93,6 +93,16 @@ def _extract_instagram_post_id(url: str) -> str:
     return ""
 
 
+def _is_instagram_reel_url(url: str) -> bool:
+    return bool(
+        re.search(
+            r"instagram\.com/(?:(?:[A-Za-z0-9._-]+/)?reels?|share/reels?)/",
+            url,
+            re.IGNORECASE,
+        )
+    )
+
+
 def _pick_best_polaris_image_url(node: dict[str, Any]) -> Optional[str]:
     candidates = traverse_obj(node, ("image_versions2", "candidates")) or []
     valid = [
@@ -324,13 +334,42 @@ class InstagramMediaService(CobaltMediaService):
         )
         if not parsed:
             if not audio_only:
-                return await asyncio.to_thread(_fetch_polaris_fallback_sync, url)
+                fallback = await asyncio.to_thread(_fetch_polaris_fallback_sync, url)
+                if (
+                    fallback
+                    and _is_instagram_reel_url(url)
+                    and not any(item.type == "video" for item in fallback.media_list)
+                ):
+                    logging.warning(
+                        "Instagram Polaris fallback returned photo-only payload for reel: url=%s",
+                        url,
+                    )
+                    return None
+                return fallback
             return None
 
         media_list = [
             InstagramMedia(url=media_url, type=media_type, thumb=thumb)
             for media_url, media_type, thumb in parsed.items
         ]
+
+        if (
+            not audio_only
+            and _is_instagram_reel_url(url)
+            and not any(item.type == "video" for item in media_list)
+        ):
+            logging.warning(
+                "Cobalt returned photo-only payload for Instagram reel, trying Polaris fallback: url=%s",
+                url,
+            )
+            fallback = await asyncio.to_thread(_fetch_polaris_fallback_sync, url)
+            if fallback and any(item.type == "video" for item in fallback.media_list):
+                return fallback
+            logging.warning(
+                "Refusing to serve cover photo for Instagram reel: url=%s",
+                url,
+            )
+            return None
 
         description = ""
         author = ""

@@ -603,3 +603,53 @@ async def test_instagram_service_falls_back_to_polaris_when_cobalt_returns_empty
 
     assert data is fallback_result
 
+
+@pytest.mark.asyncio
+async def test_instagram_reel_photo_only_cobalt_falls_back_to_polaris_video(monkeypatch, tmp_path):
+    from services.platforms import instagram_media
+
+    async def fake_fetch_cobalt_data(*_args, **_kwargs):
+        return {
+            "status": "picker",
+            "picker": [{"type": "photo", "url": "https://cdn.example.com/cover.jpg"}],
+        }
+
+    polaris_video = instagram.InstagramVideo(
+        id="DgfrdP5AT5U",
+        description="Recovered reel",
+        author="creator",
+        media_list=[
+            instagram.InstagramMedia(
+                url="https://cdn.example.com/reel.mp4",
+                type="video",
+                thumb="https://cdn.example.com/cover.jpg",
+            )
+        ],
+    )
+    monkeypatch.setattr(instagram, "fetch_cobalt_data", fake_fetch_cobalt_data)
+    monkeypatch.setattr(instagram_media, "_fetch_polaris_fallback_sync", lambda _url: polaris_video)
+
+    service = instagram.InstagramService(output_dir=str(tmp_path))
+    data = await service.fetch_data("https://www.instagram.com/reel/DgfrdP5AT5U/")
+
+    assert data is polaris_video
+
+
+@pytest.mark.asyncio
+async def test_instagram_reel_photo_only_refuses_to_serve_cover_photo(monkeypatch, tmp_path):
+    from services.platforms import instagram_media
+
+    async def fake_fetch_cobalt_data(*_args, **_kwargs):
+        return {
+            "status": "picker",
+            "picker": [{"type": "photo", "url": "https://cdn.example.com/cover.jpg"}],
+        }
+
+    monkeypatch.setattr(instagram, "fetch_cobalt_data", fake_fetch_cobalt_data)
+    monkeypatch.setattr(instagram_media, "_fetch_polaris_fallback_sync", lambda _url: None)
+
+    service = instagram.InstagramService(output_dir=str(tmp_path))
+    data = await service.fetch_data("https://www.instagram.com/reel/DgfrdP5AT5U/")
+
+    assert data is None
+
